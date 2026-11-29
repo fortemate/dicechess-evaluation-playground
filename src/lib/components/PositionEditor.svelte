@@ -604,8 +604,9 @@
 							Flip board
 						</button>
 						<button type="button" class="secondary" onclick={clearBoard}>Clear board</button>
-						<button type="button" class="secondary" onclick={resetPosition}>Initial position</button
-						>
+						<button type="button" class="secondary" onclick={resetPosition}>
+							Initial position
+						</button>
 					</div>
 				</div>
 
