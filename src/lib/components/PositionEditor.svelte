@@ -44,13 +44,14 @@
 	const CLICK_TOLERANCE_PX = 4;
 
 	interface Props {
+		oncounters?: (value: string) => void;
 		onchange?: (state: PositionState) => void;
 		onvaliditychange?: (valid: boolean) => void;
 		/** Rendered at the end of the controls column, next to the explicit-state fields. */
 		aside?: Snippet;
 	}
 
-	let { onchange, onvaliditychange, aside }: Props = $props();
+	let { oncounters, onchange, onvaliditychange, aside }: Props = $props();
 
 	const PIECE_NAMES = Object.fromEntries(
 		EDITOR_PIECES.map((piece) => [piece.symbol, piece.label.toLowerCase()]),
@@ -135,7 +136,7 @@
 
 	function commitState(
 		nextState: PositionState,
-		options: { syncBoard?: boolean; message?: string } = {},
+		options: { counters?: string; syncBoard?: boolean; message?: string } = {},
 	): boolean {
 		const validation = validatePositionState(nextState);
 		if (!validation.valid) {
@@ -161,6 +162,7 @@
 			boardAdapter?.sync(positionState);
 		}
 
+		oncounters?.(options.counters ?? '');
 		onchange?.({ ...positionState });
 		notifyEvaluationReadiness();
 		if (options.message) {
@@ -187,7 +189,10 @@
 		}
 
 		fenError = '';
-		commitState(parseFen(fenDraft), { message: 'FEN imported.' });
+		commitState(parseFen(fenDraft), {
+			message: 'FEN imported.',
+			counters: fenDraft.trim().split(/\s+/).slice(4).join(' '),
+		});
 		focusSquare(focusedSquare);
 	}
 
@@ -715,7 +720,7 @@
 				</div>
 				<p id="fen-help" class="field-help">
 					Current position. Paste a four- or six-field FEN and press Import to load it; move
-					counters are validated then omitted.
+					counters are retained for turn review and omitted from position evaluation.
 				</p>
 				{#if fenError}
 					<p id="fen-error" class="field-error" role="alert">{fenError}</p>

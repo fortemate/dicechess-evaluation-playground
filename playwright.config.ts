@@ -52,6 +52,7 @@ export default defineConfig({
 				CF_ACCESS_TEAM_DOMAIN: 'https://127.0.0.1:8443',
 				CF_ACCESS_AUD: 'e2e-aud-tag',
 				ALLOW_DEV_AUTH_BYPASS: 'false',
+				ENABLE_TURN_ANALYSIS: 'true',
 			},
 		},
 	],

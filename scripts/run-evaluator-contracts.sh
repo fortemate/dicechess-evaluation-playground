@@ -78,9 +78,14 @@ if [[ ! "$EXPECTED_MODEL_SHA256" =~ ^[[:xdigit:]]{64}$ ]]; then
 	exit 2
 fi
 
+contracts=(tests/contracts/evaluator/evaluator.hurl)
+if [[ -n "$FIXTURE_PID" || "${ENABLE_TURN_ANALYSIS:-false}" == "true" ]]; then
+ contracts+=(tests/contracts/evaluator/turn.hurl)
+fi
+
 hurl --jobs 1 --no-output \
 	--secret EVALUATOR_ORIGIN="$EVALUATOR_ORIGIN" \
 	--secret EVALUATOR_BEARER_TOKEN="$EVALUATOR_BEARER_TOKEN" \
 	--variable EXPECTED_MODEL_ID="$EXPECTED_MODEL_ID" \
 	--variable EXPECTED_MODEL_SHA256="$EXPECTED_MODEL_SHA256" \
-	tests/contracts/evaluator/*.hurl
+	"${contracts[@]}"
