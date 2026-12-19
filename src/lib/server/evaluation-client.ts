@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import type { EvaluationErrorCode } from '#lib/contracts/evaluation.js';
+import { parseTurnResponse, type TurnRequest, type TurnResponse } from '#lib/contracts/turn.js';
 import type { ServerConfig } from './config.js';
 
 export interface UpstreamEvaluationProvenance {
@@ -175,6 +176,8 @@ async function readUpstreamErrorBody(response: Response): Promise<UpstreamErrorB
 function mapUpstreamError(response: Response, errorBody: UpstreamErrorBody): EvaluationClientError {
 	const code = errorBody.code ?? '';
 	if (response.status === 422) {
+		if (code === 'INVALID_DICE' || code === 'ILLEGAL_PLAYED_TURN' || code === 'INVALID_REQUEST')
+			return clientError(422, code);
 		return code === 'INVALID_PROFILE'
 			? clientError(422, 'INVALID_PROFILE')
 			: clientError(422, 'INVALID_FEN');
@@ -216,13 +219,9 @@ export class EvaluationClient {
 		return this.activeCount;
 	}
 
-	private async requestPosition(
-		options: EvaluatePositionOptions,
-	): Promise<UpstreamPositionEvalResponse> {
-		const endpoint = `${this.config.evaluatorOrigin}/api/v1/evaluate/position`;
-		const payload: { fen: string; profile?: string } = { fen: options.fen };
-		if (options.profile !== undefined) payload.profile = options.profile;
-
+	private async request(path: string, payload: unknown, signal?: AbortSignal): Promise<unknown> {
+		const endpoint = this.config.evaluatorOrigin + path;
+		const timeout = AbortSignal.timeout(this.config.evaluatorTimeoutMs);
 		const response = await this.fetchFn(endpoint, {
 			method: 'POST',
 			headers: {
@@ -231,7 +230,7 @@ export class EvaluationClient {
 				Accept: 'application/json',
 			},
 			body: JSON.stringify(payload),
-			signal: AbortSignal.timeout(this.config.evaluatorTimeoutMs),
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 		});
 
 		if (!response.ok) {
@@ -244,17 +243,36 @@ export class EvaluationClient {
 		} catch {
 			throw clientError(500, 'INTERNAL_FAILURE');
 		}
-		return validateUpstreamSuccessResponse(rawJson, options.fen);
+		return rawJson;
 	}
 
-	async evaluatePosition(options: EvaluatePositionOptions): Promise<UpstreamPositionEvalResponse> {
+	evaluatePosition(options: EvaluatePositionOptions): Promise<UpstreamPositionEvalResponse> {
+		return this.admit(async () => {
+			const raw = await this.request('/api/v1/evaluate/position', {
+				fen: options.fen,
+				profile: options.profile,
+			});
+			return validateUpstreamSuccessResponse(raw, options.fen);
+		});
+	}
+	analyzeTurn(options: TurnRequest, signal: AbortSignal): Promise<TurnResponse> {
+		return this.admit(async () => {
+			const result = parseTurnResponse(
+				await this.request('/api/v1/analysis/turn', options, signal),
+				options,
+			);
+			if (!result) throw clientError(500, 'INTERNAL_FAILURE');
+			return result;
+		});
+	}
+	private async admit<T>(run: () => Promise<T>): Promise<T> {
 		if (this.activeCount >= this.config.maxConcurrentEvaluations) {
 			throw clientError(429, 'ANALYSIS_BUSY');
 		}
 
 		this.activeCount++;
 		try {
-			return await this.requestPosition(options);
+			return await run();
 		} catch (error) {
 			throw mapTransportError(error);
 		} finally {

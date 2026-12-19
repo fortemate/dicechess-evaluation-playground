@@ -105,3 +105,13 @@ This license applies only to material distributed from this repository. It does 
 ## Contributing and security
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request. Report vulnerabilities privately according to [SECURITY.md](SECURITY.md); do not publish sensitive reports in an Issue.
+
+## Optional complete-turn review
+
+Set `ENABLE_TURN_ANALYSIS=true` on the playground server to offer **Analyze a turn**. The mode and its gateway are disabled by default. Keep the existing Access and evaluator configuration. Enable this only with a compatible upstream. Unset the flag and restart to remove the mode independently of position evaluation.
+
+Start with one king of each color in the editor. Choose three dice, then play the complete turn on the board or enter space-separated UCI moves. Undo and reset work locally. The browser loads the public rules engine in a worker on entering this mode. It follows the original legal-turn tree and preserves imported counters for review. A four-field input assumes fresh counters. Static review declines positions close to a draw by the halfmove clock.
+
+**Analyze turn** makes a single same-origin `POST /api/analysis/turn`. The protected gateway accepts only standard rules, one supported profile and a required played path. It forwards the request to `POST /api/v1/analysis/turn`. The server validates legality independently. The v1 response reports distinct outcome ranks, model scores for the original mover, percentage-point gaps to that model's leader and versioned provenance. Equivalent orders share an outcome. A forced pass has no rank. Selecting an alternative replays it locally without changing the submitted path.
+
+The default Hurl fixture covers turn review. For external contract checks, set `ENABLE_TURN_ANALYSIS=true` alongside the four existing evaluator settings to include `tests/contracts/evaluator/turn.hurl`. Browser tests use synthetic scores.

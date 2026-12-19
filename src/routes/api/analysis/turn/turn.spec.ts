@@ -1,0 +1,98 @@
+// SPDX-FileCopyrightText: 2026 Jegors Čemisovs
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import { expect, it, vi, afterEach } from 'vitest';
+import type { RequestEvent } from '@sveltejs/kit';
+import { createGateway } from '#lib/server/gateway.js';
+import { INITIAL_FEN } from '#lib/position/model.js';
+import { load } from '../../../+page.server.js';
+import { POST } from './+server.js';
+
+const input = {
+	fen: INITIAL_FEN,
+	dice: 'QQQ',
+	ruleset: 'standard-dicechess-v1',
+	profiles: ['standard-kcp'],
+	playedMoves: [],
+};
+const event = (body: unknown = input, ip = '127.0.0.1') =>
+	({
+		request: new Request('http://localhost/api/analysis/turn', {
+			method: 'POST',
+			body: JSON.stringify(body),
+		}),
+		getClientAddress: () => ip,
+	}) as RequestEvent;
+const pass = {
+	schemaVersion: 1,
+	fen: INITIAL_FEN,
+	dice: 'QQQ',
+	sideToMove: 'w',
+	decision: 'pass',
+	pathsEvaluated: 0,
+	positionsEvaluated: 0,
+	rows: [],
+	provenance: {
+		modelId: 'fixture',
+		modelSha256: 'a'.repeat(64),
+		engineVersion: 'fixture',
+		algorithm: 'test',
+		featureSchema: 'test',
+		evaluationProfile: 'standard-kcp',
+		rulesetVersion: input.ruleset,
+	},
+};
+afterEach(() => {
+	vi.unstubAllEnvs();
+	vi.unstubAllGlobals();
+});
+function enable() {
+	vi.stubEnv('ENABLE_TURN_ANALYSIS', 'true');
+	vi.stubEnv('ALLOW_DEV_AUTH_BYPASS', 'true');
+	return createGateway()(true);
+}
+it('keeps the page and endpoint opt-in', async () => {
+	vi.stubEnv('ENABLE_TURN_ANALYSIS', 'false');
+	expect(load().turnsEnabled).toBe(false);
+	expect((await POST(event())).status).toBe(404);
+});
+it('checks access, payloads, response identity and safe projection', async () => {
+	const handler = enable();
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(
+			Response.json({
+				...pass,
+				provenance: { ...pass.provenance, searchParameters: { hidden: 42 } },
+			}),
+		)
+		.mockResolvedValueOnce(Response.json({}));
+	vi.stubGlobal('fetch', fetcher);
+	expect((await handler(event(input, '192.0.2.1'))).status).toBe(401);
+	expect((await handler(event({ ...input, dice: 'Q' }))).status).toBe(422);
+	expect(fetcher).not.toHaveBeenCalled();
+	const response = await handler(event());
+	expect(response.status).toBe(200);
+	expect(response.headers.get('cache-control')).toBe('no-store');
+	expect((await response.json()).provenance).toEqual(pass.provenance);
+	expect(fetcher).toHaveBeenCalledExactlyOnceWith(
+		expect.stringMatching(/\/api\/v1\/analysis\/turn$/),
+		expect.objectContaining({ signal: expect.any(AbortSignal), body: expect.any(String) }),
+	);
+	expect((await handler(event())).status).toBe(500);
+});
+it('forwards safe typed errors only', async () => {
+	const handler = enable();
+	const codes = ['ILLEGAL_PLAYED_TURN', 'INVALID_DICE', 'INVALID_REQUEST'];
+	const mock = vi.fn();
+	vi.stubGlobal('fetch', mock);
+	for (const code of codes) {
+		mock.mockResolvedValueOnce(Response.json({ code, error: 'upstream detail' }, { status: 422 }));
+		const response = await handler(event());
+		expect(response.status).toBe(422);
+		expect(await response.json()).toMatchObject({
+			code,
+			error: expect.not.stringContaining('upstream'),
+		});
+	}
+});
