@@ -194,6 +194,51 @@ function handleEvaluationRequest(req, res) {
 		body += chunk;
 	});
 	req.on('end', () => {
+		if (req.url === '/api/v2/analysis/turn') {
+			const input = JSON.parse(body);
+			const pass = input.dice === 'QQQ' && !input.playedMoves.length;
+			if (!pass && (input.dice !== 'NPK' || input.playedMoves.join(' ') !== 'e2e4 g1f3 e1e2'))
+				return sendJson(res, 422, { code: 'ILLEGAL_PLAYED_TURN' });
+			/** @type {{id:string}[]} */
+			const pins = input.profiles;
+			const rows = [input.playedMoves, ['b1c3', 'e2e4', 'e1e2']].map((moves, i) => ({
+				moves,
+				played: i === 0,
+				kingCapture: false,
+				equivalentPaths: 1,
+				otherPaths: [],
+				threatRolls: i ? 0 : 12,
+				scores: pins.map(({ id }) =>
+					(i === 1) === (id !== 'falcon-static-v2')
+						? { id, score: 0.75, rank: 1, gapPP: 0 }
+						: { id, score: 0.5, rank: 7, gapPP: 25 },
+				),
+			}));
+			return sendJson(res, 200, {
+				schemaVersion: 2,
+				ruleset: input.ruleset,
+				engineVersion: 'fixture',
+				fen: input.fen,
+				dice: input.dice,
+				sideToMove: input.fen.split(' ')[1],
+				pathsEvaluated: pass ? 0 : 68,
+				positionsEvaluated: pass ? 0 : 23,
+				decision: pass ? 'pass' : 'choice',
+				profiles: pins.map((model) => ({
+					model,
+					leaderCount: pass ? 0 : 1,
+					status: 'ok',
+					elapsedMs: 1,
+				})),
+				agreement:
+					pass || pins.length === 1
+						? 'incomplete'
+						: pins.some((m) => m.id === 'falcon-static-v2')
+							? 'different'
+							: 'shared',
+				rows: pass ? [] : rows,
+			});
+		}
 		if (req.url !== '/api/v1/analysis/turn') return sendEvaluationResponse(body, res);
 		return turnFixture(body, MODEL_ID, MODEL_SHA256, (code, data) => sendJson(res, code, data));
 	});
@@ -236,6 +281,14 @@ async function handleEvaluatorRequest(req, res) {
 		case 'POST /test/reset':
 			evaluationRequestCount = 0;
 			return sendJson(res, 200, { evaluationRequestCount });
+		case 'GET /api/v2/analysis/profiles':
+			if (req.headers.authorization !== `Bearer ${EXPECTED_TOKEN}`) return sendJson(res, 401, {});
+			return sendJson(res, 200, [
+				{ id: 'standard-kcp', version: MODEL_ID, sha256: MODEL_SHA256 },
+				{ id: 'falcon-static-v1', version: 'A', sha256: 'a'.repeat(64) },
+				{ id: 'falcon-static-v2', version: 'B', sha256: 'b'.repeat(64) },
+			]);
+		case 'POST /api/v2/analysis/turn':
 		case 'POST /api/v1/analysis/turn':
 		case 'POST /api/v1/evaluate/position':
 			return handleEvaluationRequest(req, res);

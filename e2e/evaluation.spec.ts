@@ -322,6 +322,9 @@ test('plays a legal turn on the board, submits once and replays the leader', asy
 	await submit.click();
 	await expect(page.getByText('68 legal paths · 23 distinct outcomes')).toBeVisible();
 	await expect(page.getByRole('button', { name: /Played/ })).toContainText('#7');
+	await expect(page.getByText('Different leaders')).toBeVisible();
+	await expect(page.getByRole('button', { name: /Played/ })).toContainText('12 / 216');
+	await expect(page.getByRole('button', { name: /Played/ })).toContainText('#1');
 	await page.getByRole('button', { name: /Leader/ }).click();
 	await expect(page.getByText('b1c3 · e2e4 · e1e2')).toBeVisible();
 	await btn('Before').click();
@@ -373,7 +376,7 @@ test('invalidates an in-flight review on roll changes and recovers after rejecti
 			window.fetch = original;
 			const response = await original(target, options);
 			const json = await response.json();
-			json.provenance.modelId = 'stale-review';
+			json.profiles[0].model.version = 'stale-review';
 			response.json = () =>
 				new Promise((resolve) => {
 					window.addEventListener('release-review', () => resolve(json), { once: true });
@@ -392,14 +395,15 @@ test('invalidates an in-flight review on roll changes and recovers after rejecti
 	await expect(submit).toBeDisabled();
 	await play('e2e4 g1f3 e1e2');
 	await submit.click();
-	const model = page.getByText('Model · ' + MODEL_ID, { exact: true });
+	await page.getByText('Models and versions').click();
+	const model = page.getByText('standard-kcp · ' + MODEL_ID);
 	await expect(model).toBeVisible();
 	await page.evaluate(async () => {
 		window.dispatchEvent(new Event('release-review'));
 		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 	});
 	await expect(model).toBeVisible();
-	await expect(page.getByText('Model · stale-review')).toHaveCount(0);
+	await expect(page.getByText('standard-kcp · stale-review')).toHaveCount(0);
 });
 test('retains the original six-field FEN for a black turn and guards the draw boundary', async ({
 	page,
@@ -427,4 +431,52 @@ test('retains the original six-field FEN for a black turn and guards the draw bo
 		playedMoves: [],
 	});
 	await expect(page.getByText(/no decision to rank/)).toBeVisible();
+});
+
+test('retries the original path after replay, keeps the selection and compares a fresh attempt', async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.setExtraHTTPHeaders({ 'cf-access-jwt-assertion': await fetchTestJwt() });
+	await page.goto('/');
+	const btn = (name: string) => page.getByRole('button', { name, exact: true });
+	await btn('Analyze a turn').click();
+	const draft = page.getByLabel('Moves in UCI');
+	const path = 'e2e4 g1f3 e1e2';
+	const submit = async () => {
+		await draft.fill(path);
+		await draft.press('Enter');
+		await btn('Analyze turn').click();
+	};
+	await page.route(
+		'**/api/analysis/turn',
+		async (route) => {
+			const response = await route.fetch();
+			const data = await response.json();
+			data.profiles[2].status = 'DEADLINE_EXCEEDED';
+			data.profiles[2].leaderCount = 0;
+			data.agreement = 'incomplete';
+			for (const row of data.rows) row.scores.pop();
+			await route.fulfill({ response, json: data });
+		},
+		{ times: 1 },
+	);
+	await submit();
+	await expect(page.getByText('Comparison incomplete')).toBeVisible();
+	await expect(page.getByText(/deadline exceeded/)).toBeVisible();
+	await page.getByRole('button', { name: /Leader/ }).click();
+	await btn('Before').click();
+	await btn('Retry comparison').click();
+	await expect(page.getByText('Different leaders')).toBeVisible();
+	await expect(page.getByText('e2e4 · g1f3 · e1e2')).toBeVisible();
+	await page.getByRole('checkbox', { name: 'Falcon B' }).uncheck();
+	await expect(draft).toHaveValue(path);
+	await btn('Analyze turn').click();
+	await expect(page.getByText('Same leader')).toBeVisible();
+	await btn('Try again').click();
+	await expect(page.getByText('Same leader')).toHaveCount(0);
+	await expect(page.getByRole('checkbox', { name: 'Falcon B' })).not.toBeChecked();
+	await submit();
+	await expect(page.getByText('Previous attempt · ' + path)).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });
