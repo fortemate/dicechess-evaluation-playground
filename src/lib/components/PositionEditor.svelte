@@ -150,6 +150,7 @@
 			heldSquare = undefined;
 		}
 
+		const changed = serializeFen(nextState) !== serializeFen(positionState);
 		positionState = { ...nextState };
 		fenDraft = serializeFen(positionState);
 		enPassantDraft = positionState.enPassant;
@@ -162,7 +163,7 @@
 			boardAdapter?.sync(positionState);
 		}
 
-		oncounters?.(options.counters ?? '');
+		if (changed || options.counters !== undefined) oncounters?.(options.counters ?? '');
 		onchange?.({ ...positionState });
 		notifyEvaluationReadiness();
 		if (options.message) {
@@ -253,7 +254,7 @@
 	}
 
 	function resetPosition(): void {
-		commitState(parseFen(INITIAL_FEN), { message: 'Initial position restored.' });
+		commitState(parseFen(INITIAL_FEN), { message: 'Initial position restored.', counters: '' });
 		focusSquare(focusedSquare);
 	}
 

@@ -13,6 +13,7 @@ export const turnRequest = z.strictObject({
 	fen: z
 		.string()
 		.max(256)
+		.transform((fen) => fen.trim().replace(/\s+/g, ' '))
 		.refine((f) => validateFen(f).valid),
 	dice: z.string().regex(/^[PNBRQK]{3}$/),
 	playedMoves: moves,

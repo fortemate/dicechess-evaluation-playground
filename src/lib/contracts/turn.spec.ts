@@ -34,6 +34,15 @@ const result = {
 	},
 };
 
+it('normalizes whitespace without dropping clocks before matching responses', () => {
+	const fen = INITIAL_FEN + ' 4 42';
+	const normalized = turnRequest.parse({
+		...request,
+		fen: '  ' + fen.replaceAll(' ', '  \t') + ' ',
+	});
+	expect(normalized.fen).toBe(fen);
+	expect(parseTurnResponse({ ...result, fen }, normalized)).toBeDefined();
+});
 it('validates a closed request with a required path', () => {
 	for (const bad of [
 		{ dice: 'PN' },

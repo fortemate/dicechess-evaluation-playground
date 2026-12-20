@@ -401,6 +401,7 @@ test('retains the original six-field FEN for a black turn and guards the draw bo
 	const load = async (counters: string) => {
 		await page.locator('#position-fen').fill(placement + ' ' + counters);
 		await btn('Import').click();
+		await btn('Apply').click();
 		await btn('Analyze a turn').click();
 	};
 	await load('97 42');

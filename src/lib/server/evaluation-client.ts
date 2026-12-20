@@ -163,14 +163,9 @@ interface UpstreamErrorBody {
 	code?: string;
 }
 
-async function readUpstreamErrorBody(response: Response): Promise<UpstreamErrorBody> {
-	try {
-		const body: unknown = await response.json();
-		if (typeof body !== 'object' || body === null || Array.isArray(body)) return {};
-		return body as UpstreamErrorBody;
-	} catch {
-		return {};
-	}
+function upstreamErrorBody(body: unknown): UpstreamErrorBody {
+	if (typeof body !== 'object' || body === null || Array.isArray(body)) return {};
+	return body as UpstreamErrorBody;
 }
 
 function mapUpstreamError(response: Response, errorBody: UpstreamErrorBody): EvaluationClientError {
@@ -197,9 +192,13 @@ function mapUpstreamError(response: Response, errorBody: UpstreamErrorBody): Eva
 	return clientError(500, 'INTERNAL_FAILURE');
 }
 
+function isTimeout(error: unknown): boolean {
+	return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+}
+
 function mapTransportError(error: unknown): EvaluationClientError {
 	if (error instanceof EvaluationClientError) return error;
-	if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+	if (isTimeout(error)) {
 		return clientError(504, 'DEADLINE_EXCEEDED');
 	}
 	return clientError(503, 'MODEL_UNAVAILABLE');
@@ -233,16 +232,14 @@ export class EvaluationClient {
 			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
 		});
 
-		if (!response.ok) {
-			throw mapUpstreamError(response, await readUpstreamErrorBody(response));
-		}
-
 		let rawJson: unknown;
 		try {
 			rawJson = await response.json();
-		} catch {
-			throw clientError(500, 'INTERNAL_FAILURE');
+		} catch (error) {
+			if (isTimeout(error)) throw error;
+			if (response.ok) throw clientError(500, 'INTERNAL_FAILURE');
 		}
+		if (!response.ok) throw mapUpstreamError(response, upstreamErrorBody(rawJson));
 		return rawJson;
 	}
 
