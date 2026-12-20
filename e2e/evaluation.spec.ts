@@ -291,3 +291,140 @@ test.describe('E2E Playground Evaluation Acceptance Flow', () => {
 		expect(await getEvaluationRequestCount()).toBe(0);
 	});
 });
+
+test('plays a legal turn on the board, submits once and replays the leader', async ({ page }) => {
+	await resetFixtureStats();
+	await page.setExtraHTTPHeaders({ 'cf-access-jwt-assertion': await fetchTestJwt() });
+	await page.goto('/');
+	const btn = (name: string) => page.getByRole('button', { name, exact: true });
+	await btn('Analyze a turn').click();
+	await expect(page.getByText('Playable dice', { exact: false })).toBeVisible();
+	const submit = btn('Analyze turn');
+	await expect(submit).toBeDisabled();
+	const board = page.locator('.turn cg-board');
+	const size = (await board.boundingBox())!.width / 8;
+	for (const [file, rank] of [
+		[4, 2],
+		[4, 4],
+	])
+		await board.click({ position: { x: size * (file + 0.5), y: size * (8 - rank + 0.5) } });
+	const draft = page.getByLabel('Moves in UCI');
+	await expect(draft).toHaveValue('e2e4');
+	await btn('Undo').click();
+	await expect(draft).toHaveValue('');
+	await draft.fill('e2e4 e4e5');
+	await draft.press('Enter');
+	await expect(page.getByRole('alert')).toContainText('not legal');
+	await draft.fill('e2e4 g1f3 e1e2');
+	await draft.press('Enter');
+	await expect(submit).toBeEnabled();
+	expect(await getEvaluationRequestCount()).toBe(0);
+	await submit.click();
+	await expect(page.getByText('68 legal paths · 23 distinct outcomes')).toBeVisible();
+	await expect(page.getByRole('button', { name: /Played/ })).toContainText('#7');
+	await page.getByRole('button', { name: /Leader/ }).click();
+	await expect(page.getByText('b1c3 · e2e4 · e1e2')).toBeVisible();
+	await btn('Before').click();
+	await expect(page.getByText('Before turn')).toBeVisible();
+	await btn('Next step').click();
+	await expect(page.getByText('b1c3', { exact: true })).toBeVisible();
+	await btn('After').click();
+	await btn('Try again').click();
+	await expect(draft).toHaveValue('');
+	expect(await getEvaluationRequestCount()).toBe(1);
+	await btn('Edit position').click();
+	await expect(btn('Evaluate position')).toBeVisible();
+});
+test('handles a forced pass at mobile width and never grades it', async ({ page }) => {
+	await page.setViewportSize({ width: 375, height: 820 });
+	await page.setExtraHTTPHeaders({ 'cf-access-jwt-assertion': await fetchTestJwt() });
+	await page.goto('/');
+	await page.getByRole('button', { name: 'Analyze a turn' }).click();
+	for (const i of [1, 2, 3]) await page.getByLabel('Die ' + i).selectOption('Q');
+	await expect(page.getByText('Forced pass', { exact: true })).toBeVisible();
+	await page.getByRole('button', { name: 'Analyze turn', exact: true }).click();
+	await expect(page.getByText(/no decision to rank/)).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('invalidates an in-flight review on roll changes and recovers after rejection', async ({
+	page,
+}) => {
+	await page.setExtraHTTPHeaders({ 'cf-access-jwt-assertion': await fetchTestJwt() });
+	await page.goto('/');
+	const btn = (name: string) => page.getByRole('button', { name, exact: true });
+	await btn('Analyze a turn').click();
+	const draft = page.getByLabel('Moves in UCI');
+	const submit = btn('Analyze turn');
+	const play = async (path: string) => {
+		await draft.fill(path);
+		await draft.press('Enter');
+		await expect(submit).toBeEnabled();
+	};
+	await play('b1c3 e2e4 e1e2');
+	await submit.click();
+	await expect(page.getByRole('alert')).toContainText('Illegal played turn');
+	await play('e2e4 g1f3 e1e2');
+	// Hold a fully received body so that abort alone cannot prevent a stale commit.
+	await page.evaluate(() => {
+		const original = window.fetch;
+		window.fetch = async (target, options) => {
+			if (!String(target).endsWith('/api/analysis/turn')) return original(target, options);
+			window.fetch = original;
+			const response = await original(target, options);
+			const json = await response.json();
+			json.provenance.modelId = 'stale-review';
+			response.json = () =>
+				new Promise((resolve) => {
+					window.addEventListener('release-review', () => resolve(json), { once: true });
+					options?.signal?.addEventListener('abort', () => (document.body.dataset.aborted = 'yes'));
+					document.body.dataset.held = 'yes';
+				});
+			return response;
+		};
+	});
+	await submit.click();
+	await expect(page.locator('body')).toHaveAttribute('data-held', 'yes');
+	await page.getByLabel('Die 1').selectOption('Q');
+	await expect(page.locator('body')).toHaveAttribute('data-aborted', 'yes');
+	await expect(draft).toHaveValue('');
+	await page.getByLabel('Die 1').selectOption('N');
+	await expect(submit).toBeDisabled();
+	await play('e2e4 g1f3 e1e2');
+	await submit.click();
+	const model = page.getByText('Model · ' + MODEL_ID, { exact: true });
+	await expect(model).toBeVisible();
+	await page.evaluate(async () => {
+		window.dispatchEvent(new Event('release-review'));
+		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+	});
+	await expect(model).toBeVisible();
+	await expect(page.getByText('Model · stale-review')).toHaveCount(0);
+});
+test('retains the original six-field FEN for a black turn and guards the draw boundary', async ({
+	page,
+}) => {
+	await page.setExtraHTTPHeaders({ 'cf-access-jwt-assertion': await fetchTestJwt() });
+	await page.goto('/');
+	const btn = (name: string) => page.getByRole('button', { name, exact: true });
+	const placement = '4k3/8/8/8/8/8/8/4K3 b - -';
+	const load = async (counters: string) => {
+		await page.locator('#position-fen').fill(placement + ' ' + counters);
+		await btn('Import').click();
+		await btn('Apply').click();
+		await btn('Analyze a turn').click();
+	};
+	await load('97 42');
+	await expect(page.getByRole('alert')).toContainText('draw boundary');
+	await btn('Edit position').click();
+	await load('4 42');
+	for (const i of [1, 2, 3]) await page.getByLabel('Die ' + i).selectOption('Q');
+	const outgoing = page.waitForRequest('**/api/analysis/turn');
+	await btn('Analyze turn').click();
+	expect((await outgoing).postDataJSON()).toMatchObject({
+		fen: placement + ' 4 42',
+		dice: 'QQQ',
+		playedMoves: [],
+	});
+	await expect(page.getByText(/no decision to rank/)).toBeVisible();
+});

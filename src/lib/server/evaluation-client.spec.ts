@@ -482,6 +482,25 @@ describe('EvaluationClient', () => {
 		},
 	);
 
+	it.each([
+		[200, 'TimeoutError'],
+		[422, 'AbortError'],
+	] as const)(
+		'maps interrupted response bodies to 504 after HTTP %i headers (%s)',
+		async (status, name) => {
+			const response = new Response(null, { status });
+			vi.spyOn(response, 'json').mockRejectedValue(new DOMException('interrupted', name));
+			const client = new EvaluationClient(testConfig, {
+				fetchFn: vi.fn().mockResolvedValue(response),
+			});
+			await expect(client.evaluatePosition({ fen: 'fen' })).rejects.toMatchObject({
+				status: 504,
+				code: 'DEADLINE_EXCEEDED',
+			});
+			expect(client.activeEvaluations).toBe(0);
+		},
+	);
+
 	it('maps fetch timeout / abort errors to 504 DEADLINE_EXCEEDED', async () => {
 		const mockFetchTimeout = vi.fn(async () => {
 			const error = new Error('The operation was aborted due to timeout');

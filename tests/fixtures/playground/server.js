@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { turnFixture } from '../turn.js';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
 import { execFileSync } from 'node:child_process';
@@ -192,7 +193,10 @@ function handleEvaluationRequest(req, res) {
 	req.on('data', (chunk) => {
 		body += chunk;
 	});
-	req.on('end', () => sendEvaluationResponse(body, res));
+	req.on('end', () => {
+		if (req.url !== '/api/v1/analysis/turn') return sendEvaluationResponse(body, res);
+		return turnFixture(body, MODEL_ID, MODEL_SHA256, (code, data) => sendJson(res, code, data));
+	});
 }
 
 /**
@@ -232,6 +236,7 @@ async function handleEvaluatorRequest(req, res) {
 		case 'POST /test/reset':
 			evaluationRequestCount = 0;
 			return sendJson(res, 200, { evaluationRequestCount });
+		case 'POST /api/v1/analysis/turn':
 		case 'POST /api/v1/evaluate/position':
 			return handleEvaluationRequest(req, res);
 		default:

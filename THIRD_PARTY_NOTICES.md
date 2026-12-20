@@ -35,3 +35,9 @@ The position editor distributes Chessground through a playground-owned adapter.
 - Preserved license text: [`LICENSES/chessground-GPL-3.0-or-later.txt`](LICENSES/chessground-GPL-3.0-or-later.txt)
 
 Chessground retains its upstream license identity and is not described as Fortemate-authored or relicensed under AGPL. The exact dependency graph and resolved package integrity are recorded in `package-lock.json`. See [ADR 0001](docs/decisions/0001-board-editor.md) for the approved reuse boundary.
+
+## Turn analysis
+
+The turn worker bundles the public `@fortemate/dicechess-engine@0.19.3` ES module under AGPL-3.0-only. See the [engine sources](https://github.com/fortemate/dicechess-engine) and the license supplied with the package.
+
+The server validates the turn contract with [Zod](https://github.com/colinhacks/zod), distributed with its MIT copyright and permission notice in `node_modules/zod/LICENSE`.
