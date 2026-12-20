@@ -100,3 +100,23 @@ it('only accepts an empty pass', () => {
 		expect(parseTurnResponse({ ...pass, ...patch }, input)).toBeUndefined();
 	expect(parseTurnResponse(pass, request)).toBeUndefined();
 });
+
+it('allows omitted ranks but rejects inverted scores, impossible ties and undercounted leaders', () => {
+	const alternative = {
+		...leader,
+		moves: ['d2d3', 'b1c3', 'e1d2'],
+		rank: 4,
+		score: 0.6,
+		gapPP: 15,
+	};
+	const withRow = (rank: number) =>
+		parseTurnResponse({ ...result, rows: [played, leader, { ...alternative, rank }] }, request);
+	expect(withRow(4)).toBeDefined();
+	expect(withRow(8)).toBeUndefined();
+	expect(withRow(7)).toBeUndefined();
+	const tied = { ...leader, moves: alternative.moves };
+	const ranked = (rank: number) =>
+		parseTurnResponse({ ...result, rows: [{ ...played, rank }, leader, tied] }, request);
+	expect(ranked(2)).toBeUndefined();
+	expect(ranked(3)).toBeDefined();
+});

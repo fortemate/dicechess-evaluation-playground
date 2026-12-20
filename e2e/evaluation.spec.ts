@@ -365,31 +365,41 @@ test('invalidates an in-flight review on roll changes and recovers after rejecti
 	await submit.click();
 	await expect(page.getByRole('alert')).toContainText('Illegal played turn');
 	await play('e2e4 g1f3 e1e2');
-	const { promise, resolve } = Promise.withResolvers<void>();
-	await page.route(
-		'**/api/analysis/turn',
-		async (route) => {
-			const response = await route.fetch();
-			await promise;
-			await route.fulfill({ response });
-		},
-		{ times: 1 },
-	);
-	const incoming = page.waitForRequest('**/api/analysis/turn');
+	// Hold a fully received body so that abort alone cannot prevent a stale commit.
+	await page.evaluate(() => {
+		const original = window.fetch;
+		window.fetch = async (target, options) => {
+			if (!String(target).endsWith('/api/analysis/turn')) return original(target, options);
+			window.fetch = original;
+			const response = await original(target, options);
+			const json = await response.json();
+			json.provenance.modelId = 'stale-review';
+			response.json = () =>
+				new Promise((resolve) => {
+					window.addEventListener('release-review', () => resolve(json), { once: true });
+					options?.signal?.addEventListener('abort', () => (document.body.dataset.aborted = 'yes'));
+					document.body.dataset.held = 'yes';
+				});
+			return response;
+		};
+	});
 	await submit.click();
-	await incoming;
-	try {
-		await page.getByLabel('Die 1').selectOption('Q');
-		await expect(draft).toHaveValue('');
-	} finally {
-		resolve();
-	}
+	await expect(page.locator('body')).toHaveAttribute('data-held', 'yes');
+	await page.getByLabel('Die 1').selectOption('Q');
+	await expect(page.locator('body')).toHaveAttribute('data-aborted', 'yes');
+	await expect(draft).toHaveValue('');
 	await page.getByLabel('Die 1').selectOption('N');
 	await expect(submit).toBeDisabled();
-	await expect(page.getByText('Turn review', { exact: true })).toHaveCount(0);
 	await play('e2e4 g1f3 e1e2');
 	await submit.click();
-	await expect(page.getByText('Turn review', { exact: true })).toBeVisible();
+	const model = page.getByText('Model · ' + MODEL_ID, { exact: true });
+	await expect(model).toBeVisible();
+	await page.evaluate(async () => {
+		window.dispatchEvent(new Event('release-review'));
+		await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+	});
+	await expect(model).toBeVisible();
+	await expect(page.getByText('Model · stale-review')).toHaveCount(0);
 });
 test('retains the original six-field FEN for a black turn and guards the draw boundary', async ({
 	page,

@@ -70,16 +70,19 @@ export function parseTurnResponse(raw: unknown, request: TurnRequest): TurnRespo
 	const leader = rows.find((r) => r.rank === 1);
 	if (!leader || rows[0].moves.join(' ') !== request.playedMoves.join(' ')) return;
 	if (new Set(rows.map((r) => r.moves.join(' '))).size !== rows.length) return;
-	if (
-		rows.some(
-			(r, i) =>
-				r.played !== (i === 0) ||
-				r.rank > n ||
-				(r.rank === 1) !== (r.score === leader.score) ||
-				r.score > leader.score ||
-				Math.abs(100 * (leader.score - r.score) - r.gapPP) > 1e-7,
+	// Only a subset is visible. Rank gaps are legal, reversed order and inconsistent ties are not.
+	for (const [i, r] of rows.entries()) {
+		if (
+			r.played !== (i === 0) ||
+			r.rank > n ||
+			r.score > leader.score ||
+			Math.abs(100 * (leader.score - r.score) - r.gapPP) > 1e-7
 		)
-	)
-		return;
+			return;
+		const better = rows.filter((other) => other.score > r.score).length;
+		if (better >= r.rank) return;
+		if (rows.some((other) => Math.sign(other.rank - r.rank) !== Math.sign(r.score - other.score)))
+			return;
+	}
 	return data;
 }
