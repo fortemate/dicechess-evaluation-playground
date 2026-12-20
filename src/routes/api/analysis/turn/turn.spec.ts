@@ -96,3 +96,46 @@ it('forwards safe typed errors only', async () => {
 		});
 	}
 });
+
+it('protects discovery and forwards only complete matching pinned responses', async () => {
+	const handler = enable();
+	const { GET } = await import('../profiles/+server.js');
+	const profiles = [{ id: 'standard-kcp', version: 'fixture', sha256: 'b'.repeat(64) }];
+	const req = { ...input, profiles };
+	const review = {
+		...pass,
+		schemaVersion: 2,
+		engineVersion: 'fixture',
+		ruleset: input.ruleset,
+		agreement: 'incomplete',
+		profiles: [{ model: profiles[0], status: 'ok', elapsedMs: 1, leaderCount: 0 }],
+	};
+	const fetcher = vi
+		.fn()
+		.mockResolvedValueOnce(Response.json([]))
+		.mockResolvedValueOnce(Response.json([{ ...profiles[0], privateField: 'secret' }]))
+		.mockResolvedValueOnce(Response.json(pass))
+		.mockResolvedValueOnce(Response.json(review));
+	vi.stubGlobal('fetch', fetcher);
+	expect((await GET(event(input, '192.0.2.1'))).status).toBe(401);
+	expect((await GET(event())).status).toBe(500);
+	expect(await (await GET(event())).json()).toEqual(profiles);
+	expect(fetcher).toHaveBeenCalledWith(
+		expect.stringMatching(/v2\/analysis\/profiles$/),
+		expect.objectContaining({ method: 'GET' }),
+	);
+	expect((await handler(event(req))).status).toBe(500);
+	expect((await handler(event(req))).status).toBe(200);
+	expect(fetcher).toHaveBeenCalledWith(
+		expect.stringMatching(/v2\/analysis\/turn$/),
+		expect.objectContaining({
+			body: JSON.stringify({
+				ruleset: input.ruleset,
+				profiles,
+				fen: input.fen,
+				dice: input.dice,
+				playedMoves: [],
+			}),
+		}),
+	);
+});

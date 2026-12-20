@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { comparisonRequest, type ComparisonRequest } from '$lib/contracts/comparison.js';
 import { turnRequest, type TurnRequest } from '#lib/contracts/turn.js';
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import { canonicalizeFen, validateFen } from '#lib/position/fen.js';
@@ -131,7 +132,7 @@ async function parseEvaluationRequest(
 	request: Request,
 	maxBytes: number,
 	analysis: boolean,
-): Promise<ParsedEvaluationRequest | TurnRequest | Response> {
+): Promise<ParsedEvaluationRequest | TurnRequest | ComparisonRequest | Response> {
 	const readResult = await readBoundedRequestBody(request, maxBytes);
 	if (!readResult.ok) {
 		return readResult.error === 'PAYLOAD_TOO_LARGE'
@@ -163,7 +164,7 @@ async function parseEvaluationRequest(
 	}
 
 	if (analysis) {
-		const result = turnRequest.safeParse(rawBody);
+		const result = turnRequest.or(comparisonRequest).safeParse(rawBody);
 		if (!result.success)
 			return errorResponse(422, { code: 'INVALID_REQUEST', error: 'Invalid turn request' });
 		return result.data;
@@ -203,14 +204,19 @@ async function parseEvaluationRequest(
 
 async function evaluateRequest(
 	client: EvaluationClient,
-	request: ParsedEvaluationRequest | TurnRequest,
+	request: ParsedEvaluationRequest | TurnRequest | ComparisonRequest | 'profiles',
 	signal: AbortSignal,
 	correlationId: string,
 ): Promise<Response> {
 	const startTime = performance.now();
 	try {
+		if (request === 'profiles')
+			return jsonResponse(await client.profiles(signal), 200, correlationId);
 		if ('playedMoves' in request) {
-			const review = await client.analyzeTurn(request, signal);
+			const review =
+				typeof request.profiles[0] === 'string'
+					? await client.analyzeTurn(request as TurnRequest, signal)
+					: await client.compare(request as ComparisonRequest, signal);
 			return jsonResponse(
 				{ ...review, latencyMs: Math.round(performance.now() - startTime), correlationId },
 				200,
@@ -250,7 +256,7 @@ export function createGateway(deps: EvaluateHandlerDependencies = {}) {
 	let cachedValidator = deps.validator;
 	let cachedClient = deps.client;
 
-	return (analysis: boolean): RequestHandler =>
+	return (analysis: boolean | 'profiles'): RequestHandler =>
 		async (event: RequestEvent): Promise<Response> => {
 			if (analysis && !turnsEnabled())
 				return errorResponse(404, { code: 'INVALID_REQUEST', error: 'Turn review is disabled' });
@@ -278,6 +284,8 @@ export function createGateway(deps: EvaluateHandlerDependencies = {}) {
 			const authError = await authenticationFailureResponse(event, validator);
 			if (authError) return authError;
 
+			if (analysis === 'profiles')
+				return evaluateRequest(client, analysis, event.request.signal, correlationId);
 			const request = await parseEvaluationRequest(
 				event.request,
 				config.maxRequestBodyBytes,

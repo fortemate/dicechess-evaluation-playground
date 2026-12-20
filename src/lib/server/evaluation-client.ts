@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { parseComparison, registry, type ComparisonRequest } from '$lib/contracts/comparison.js';
 import type { EvaluationErrorCode } from '#lib/contracts/evaluation.js';
 import { parseTurnResponse, type TurnRequest, type TurnResponse } from '#lib/contracts/turn.js';
 import type { ServerConfig } from './config.js';
@@ -222,7 +223,7 @@ export class EvaluationClient {
 		const endpoint = this.config.evaluatorOrigin + path;
 		const timeout = AbortSignal.timeout(this.config.evaluatorTimeoutMs);
 		const response = await this.fetchFn(endpoint, {
-			method: 'POST',
+			method: payload === undefined ? 'GET' : 'POST',
 			headers: {
 				Authorization: `Bearer ${this.config.evaluatorBearerToken}`,
 				'Content-Type': 'application/json',
@@ -250,6 +251,25 @@ export class EvaluationClient {
 				profile: options.profile,
 			});
 			return validateUpstreamSuccessResponse(raw, options.fen);
+		});
+	}
+	profiles(signal: AbortSignal) {
+		return this.admit(async () => {
+			const result = registry.safeParse(
+				await this.request('/api/v2/analysis/profiles', undefined, signal),
+			);
+			if (!result.success) throw clientError(500, 'INTERNAL_FAILURE');
+			return result.data;
+		});
+	}
+	compare(options: ComparisonRequest, signal: AbortSignal) {
+		return this.admit(async () => {
+			const result = parseComparison(
+				await this.request('/api/v2/analysis/turn', options, signal),
+				options,
+			);
+			if (!result) throw clientError(500, 'INTERNAL_FAILURE');
+			return result;
 		});
 	}
 	analyzeTurn(options: TurnRequest, signal: AbortSignal): Promise<TurnResponse> {

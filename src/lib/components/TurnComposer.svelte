@@ -8,7 +8,8 @@
 	import type { Api } from '@lichess-org/chessground/api';
 	import type { Key } from '@lichess-org/chessground/types';
 	import type { Preview } from '#lib/turn/worker.js';
-	import type { TurnResponse, TurnRequest } from '#lib/contracts/turn.js';
+	import type { Comparison, ComparisonRequest, ModelPin } from '$lib/contracts/comparison.js';
+	import ComparisonPanel from '$lib/components/ComparisonPanel.svelte';
 
 	let { fen }: { fen: string } = $props();
 	const names: Record<string, string> = {
@@ -39,7 +40,39 @@
 	let busy = $state(true);
 	let pending = $state(false);
 	let promotions = $state<string[]>([]);
-	let review = $state<TurnResponse>();
+	let review = $state<Comparison>();
+	let previous = $state<Comparison>();
+	let models = $state<ModelPin[]>([]);
+	let selected = $state<string[]>([]);
+	let discovery = $state<'loading' | 'ready' | 'failed'>('loading');
+	const discoveryController = new AbortController();
+	async function loadModels() {
+		discovery = 'loading';
+		selected = [];
+		try {
+			const response = await fetch('/api/analysis/profiles', {
+				signal: discoveryController.signal,
+			});
+			if (!response.ok) throw new Error();
+			models = await response.json();
+			selected = models.map((m) => m.id);
+			discovery = 'ready';
+		} catch {
+			discovery = 'failed';
+		}
+	}
+	function changeModels() {
+		controller?.abort();
+		controller = undefined;
+		pending = false;
+		error = '';
+		if (review) {
+			const path = review.rows[0]?.moves ?? [];
+			review = undefined;
+			chosen = 0;
+			walk(path);
+		}
+	}
 	let chosen = $state(0);
 	let controller: AbortController | undefined;
 	let flipped = $state(false);
@@ -130,9 +163,11 @@
 				preview = undefined;
 			};
 			reset();
+			void loadModels();
 		}
 		return () => {
 			controller?.abort();
+			discoveryController.abort();
 			worker?.terminate();
 			api.destroy();
 		};
@@ -141,14 +176,20 @@
 		chosen = i;
 		walk(review!.rows[i].moves);
 	}
-	async function analyze() {
-		if (!preview?.complete || pending || busy || draft !== moves.join(' ')) return;
-		const request: TurnRequest = {
+	async function analyze(retry = false) {
+		if (
+			pending ||
+			busy ||
+			!selected.length ||
+			(!retry && (!preview?.complete || draft !== moves.join(' ')))
+		)
+			return;
+		const request: ComparisonRequest = {
 			ruleset: 'standard-dicechess-v1',
 			fen,
 			dice: roll,
-			playedMoves: [...moves],
-			profiles: ['standard-kcp'],
+			playedMoves: retry ? [...review!.rows[0].moves] : [...moves],
+			profiles: models.filter((m) => selected.includes(m.id)),
 		};
 		const active = new AbortController();
 		controller = active;
@@ -164,11 +205,20 @@
 			const result = await response.json();
 			if (controller !== active) return;
 			if (!response.ok) {
-				error = result.error ?? 'Review unavailable.';
+				error =
+					(result.error ?? 'Review unavailable.') +
+					(result.correlationId ? ' · ' + result.correlationId : '');
+				if (result.code === 'INVALID_PROFILE') {
+					changeModels();
+					error = 'Model versions changed. Check the selection and submit again.';
+					void loadModels();
+				}
 				return;
 			}
 			review = result;
-			syncBoard();
+			chosen = 0;
+			if (retry) walk(request.playedMoves);
+			else syncBoard();
 		} catch {
 			if (controller === active) error = 'Could not obtain a review. Try again.';
 		} finally {
@@ -242,43 +292,51 @@
 			<h2>{review ? 'Turn review' : 'Play a turn'}</h2>
 			<strong class="accent">{roll}</strong>
 		</div>
+		{#if !unable}
+			{#if discovery === 'failed'}<button type="button" onclick={loadModels}>
+					Retry loading models
+				</button>
+			{:else if discovery === 'loading'}<p>Loading models…</p>
+			{:else}
+				<fieldset disabled={busy}>
+					<legend>Static models</legend>
+					<div class="choices">
+						{#each models as m (m.id)}
+							<label>
+								<input
+									type="checkbox"
+									value={m.id}
+									bind:group={selected}
+									onchange={changeModels}
+								/>{m.id === 'standard-kcp' ? 'KCP' : 'Falcon ' + m.version}
+							</label>
+						{/each}
+					</div>
+					{#if !selected.length}<p>Select at least one model.</p>{/if}
+				</fieldset>
+			{/if}
+		{/if}
 		{#if unable}<p role="alert">{unable}</p>
 		{:else if review}
-			<p>{review.pathsEvaluated} legal paths · {review.positionsEvaluated} distinct outcomes</p>
-			{#if review.decision === 'pass'}<strong>Forced pass · no decision to rank</strong>
-			{:else}
-				{#if review.decision === 'forced'}<strong>Only one legal outcome</strong>{/if}
-				<p>Static KCP score for {color}. Gap to the leader in percentage points.</p>
-				<div class="row heading">
-					<span>Turn</span><span>Rank</span><span>Score</span><span>Gap</span>
-				</div>
-				{#each review.rows as item, i (item.moves.join(' '))}
-					<button
-						type="button"
-						class="row"
-						aria-pressed={i === chosen}
-						disabled={busy}
-						onclick={() => replay(i)}
-					>
-						<span>
-							<b>{item.played ? 'Played' : item.rank === 1 ? 'Leader' : 'Alternative'}</b><br
-							/>{item.moves.join(' ')}
-						</span>
-						<span>#{item.rank}</span><span>{(100 * item.score).toFixed(2)}%</span><span>
-							{item.gapPP.toFixed(2)}
-						</span>
-					</button>
-				{/each}
+			{#key review}
+				<ComparisonPanel {review} {previous} {chosen} busy={busy || pending} {replay} />
+			{/key}
+			{#if review.profiles.some((p) => p.status !== 'ok') && review.rows.length}
+				<button type="button" disabled={busy || pending} onclick={() => analyze(true)}>
+					{pending ? 'Retrying…' : 'Retry comparison'}
+				</button>
 			{/if}
-			<details>
-				<summary>Model · {review.provenance.modelId}</summary>
-				<p>
-					{review.provenance.evaluationProfile} · {review.provenance.algorithm} · engine {review
-						.provenance.engineVersion}
-				</p>
-				<p>SHA-256 · {review.provenance.modelSha256}</p>
-			</details>
-			<button type="button" class="primary" disabled={busy} onclick={reset}>Try again</button>
+			<button
+				type="button"
+				class="primary"
+				disabled={busy || pending}
+				onclick={() => {
+					previous = review;
+					reset();
+				}}
+			>
+				Try again
+			</button>
 		{:else}
 			<p>
 				Choose the roll, then play on the board or enter UCI moves. Analysis starts only on request.
@@ -292,6 +350,7 @@
 							value={face}
 							disabled={busy}
 							onchange={(event) => {
+								previous = undefined;
 								dice[i] = event.currentTarget.value;
 								reset();
 							}}
@@ -352,8 +411,12 @@
 			<button
 				class="primary"
 				type="button"
-				disabled={busy || pending || !preview?.complete || draft !== moves.join(' ')}
-				onclick={analyze}
+				disabled={!selected.length ||
+					busy ||
+					pending ||
+					!preview?.complete ||
+					draft !== moves.join(' ')}
+				onclick={() => analyze()}
 			>
 				{pending ? 'Analyzing…' : 'Analyze turn'}
 			</button>
@@ -365,7 +428,7 @@
 <style>
 	.turn {
 		display: grid;
-		grid-template-columns: minmax(0, min(57vw, 72vh, 43rem)) minmax(0, 26rem);
+		grid-template-columns: minmax(0, 1.15fr) minmax(24rem, 1fr);
 		gap: 1.5rem;
 		align-items: start;
 	}
@@ -401,14 +464,13 @@
 	p,
 	details,
 	label,
-	.heading {
+	legend {
 		font-size: 0.85rem;
 		color: #bac9dc;
 		overflow-wrap: anywhere;
 	}
 	summary,
-	.accent,
-	b {
+	.accent {
 		color: #93c5fd;
 	}
 	summary,
@@ -438,13 +500,6 @@
 	button:enabled:hover {
 		background: #1b365b;
 	}
-	button[aria-pressed='true'] {
-		border-color: #93c5fd;
-		background: #254779;
-	}
-	button[aria-pressed='true'] {
-		box-shadow: inset 3px 0 #93c5fd;
-	}
 	.dice {
 		display: grid;
 		grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -467,18 +522,37 @@
 		align-items: end;
 		gap: 0.5rem;
 	}
-	.row {
-		display: grid;
-		grid-template-columns: minmax(0, 1fr) 2.4rem 4rem 3rem;
-		gap: 0.25rem;
-		text-align: right;
-		align-items: center;
-		font-size: 0.8rem;
-		font-variant-numeric: tabular-nums;
-		padding: 0.45rem;
+	fieldset {
+		min-width: 0;
 	}
-	.row span:first-child {
-		text-align: left;
+	.choices {
+		display: flex;
+		gap: 0.4rem;
+		flex-wrap: wrap;
+	}
+	.choices label {
+		cursor: pointer;
+		display: flex;
+		align-items: center;
+		background: #152743;
+		padding: 0.43rem;
+		border: 1px solid #354c6d;
+		border-radius: 0.5rem;
+	}
+	.choices label:has(:checked) {
+		color: #e0f1ff;
+		border-color: #528ada;
+	}
+	.choices input {
+		width: 1rem;
+		min-height: 1rem;
+		accent-color: #447ee9;
+	}
+	@media (min-width: 851px) {
+		.visual {
+			position: sticky;
+			top: 1rem;
+		}
 	}
 	[role='alert'] {
 		color: #ffb6ac;
@@ -490,10 +564,6 @@
 		}
 		.panel {
 			padding: 0.75rem;
-		}
-		.row {
-			font-size: 0.76rem;
-			grid-template-columns: minmax(0, 1fr) 2rem 3.6rem 2.5rem;
 		}
 	}
 </style>
