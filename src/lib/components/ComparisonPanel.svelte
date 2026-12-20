@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 <script lang="ts">
-	import type { Comparison, ModelPin } from '#lib/contracts/comparison.js';
+	import type { Comparison, ModelPin } from '$lib/contracts/comparison.js';
 	let {
 		review,
 		previous,

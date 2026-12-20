@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { comparisonRequest, type ComparisonRequest } from '#lib/contracts/comparison.js';
+import { comparisonRequest, type ComparisonRequest } from '$lib/contracts/comparison.js';
 import { turnRequest, type TurnRequest } from '#lib/contracts/turn.js';
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import { canonicalizeFen, validateFen } from '#lib/position/fen.js';

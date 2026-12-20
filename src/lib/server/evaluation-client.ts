@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { parseComparison, registry, type ComparisonRequest } from '#lib/contracts/comparison.js';
+import { parseComparison, registry, type ComparisonRequest } from '$lib/contracts/comparison.js';
 import type { EvaluationErrorCode } from '#lib/contracts/evaluation.js';
 import { parseTurnResponse, type TurnRequest, type TurnResponse } from '#lib/contracts/turn.js';
 import type { ServerConfig } from './config.js';

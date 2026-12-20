@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { z } from 'zod';
-import { turnRequest } from './turn.js';
+import { turnRequest } from '$lib/contracts/turn.js';
 
 const id = z.enum(['standard-kcp', 'falcon-static-v1', 'falcon-static-v2']);
 const version = z.string().trim().min(1).max(256);

@@ -8,8 +8,8 @@
 	import type { Api } from '@lichess-org/chessground/api';
 	import type { Key } from '@lichess-org/chessground/types';
 	import type { Preview } from '#lib/turn/worker.js';
-	import type { Comparison, ComparisonRequest, ModelPin } from '#lib/contracts/comparison.js';
-	import ComparisonPanel from './ComparisonPanel.svelte';
+	import type { Comparison, ComparisonRequest, ModelPin } from '$lib/contracts/comparison.js';
+	import ComparisonPanel from '$lib/components/ComparisonPanel.svelte';
 
 	let { fen }: { fen: string } = $props();
 	const names: Record<string, string> = {

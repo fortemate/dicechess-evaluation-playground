@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { expect, it } from 'vitest';
-import { INITIAL_FEN } from '#lib/position/model.js';
-import { comparisonRequest, parseComparison } from './comparison.js';
+import { INITIAL_FEN } from '$lib/position/model.js';
+import { comparisonRequest, parseComparison } from '$lib/contracts/comparison.js';
 
 const a = { id: 'standard-kcp', version: 'first', sha256: 'a'.repeat(64) };
 const b = { ...a, id: 'falcon-static-v1' };
