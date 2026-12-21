@@ -2,6 +2,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 <script lang="ts">
+	import DeepReview from './DeepReview.svelte';
 	import TurnInsights from '$lib/components/TurnInsights.svelte';
 	import type { Comparison, ModelPin } from '$lib/contracts/comparison.js';
 	let {
@@ -13,7 +14,7 @@
 		replay,
 	}: {
 		root: string;
-		review: Comparison;
+		review: Comparison & { deepTicket?: string };
 		previous?: Comparison;
 		chosen: number;
 		busy: boolean;
@@ -52,7 +53,9 @@
 			playedMoves: rows[0]?.moves ?? [],
 		};
 		try {
-			await navigator.clipboard.writeText(JSON.stringify({ input, result: review }, null, 2));
+			await navigator.clipboard.writeText(
+				JSON.stringify({ input, result: { ...review, deepTicket: undefined } }, null, 2),
+			);
 			copied = 'Copied';
 		} catch {
 			copied = 'Clipboard unavailable';
@@ -71,6 +74,9 @@
 			points (pp)
 		</span>
 	</div>
+	{#if review.deepTicket}
+		<DeepReview ticket={review.deepTicket} />
+	{/if}
 	{#each review.profiles as p (p.model.id)}
 		{#if p.status !== 'ok'}<p class="warning">
 				{name(p.model)} · {p.status.toLowerCase().replaceAll('_', ' ')}

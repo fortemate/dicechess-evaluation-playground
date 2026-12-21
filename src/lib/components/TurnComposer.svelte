@@ -11,7 +11,7 @@
 	import type { Comparison, ComparisonRequest, ModelPin } from '$lib/contracts/comparison.js';
 	import ComparisonPanel from '$lib/components/ComparisonPanel.svelte';
 
-	let { fen }: { fen: string } = $props();
+	let { fen, deepEnabled }: { fen: string; deepEnabled: boolean } = $props();
 	const names: Record<string, string> = {
 		P: 'Pawn',
 		N: 'Knight',
@@ -342,6 +342,9 @@
 		{/if}
 		{#if unable}<p role="alert">{unable}</p>
 		{:else if review}
+			{#if deepEnabled && fields.length === 4 && review.decision === 'choice' && !review.rows.some((row) => row.kingCapture)}
+				<p>For a deep review, import a six-field FEN with both move counters.</p>
+			{/if}
 			{#key review}
 				<ComparisonPanel {root} {review} {previous} {chosen} busy={busy || pending} {replay} />
 			{/key}

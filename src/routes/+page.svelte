@@ -9,7 +9,7 @@
 	import { serializeFen } from '#lib/position/fen.js';
 	import { INITIAL_FEN, type PositionState } from '#lib/position/model.js';
 
-	let { data }: { data: { turnsEnabled: boolean } } = $props();
+	let { data }: { data: { turnsEnabled: boolean; deepEnabled: boolean } } = $props();
 	let analysis = $state(false);
 	let counters = $state('');
 	let currentFen = $state(INITIAL_FEN);
@@ -64,7 +64,10 @@
 		</header>
 
 		{#if analysis}
-			<TurnComposer fen={[currentFen, counters].filter(Boolean).join(' ')} />
+			<TurnComposer
+				deepEnabled={data.deepEnabled}
+				fen={[currentFen, counters].filter(Boolean).join(' ')}
+			/>
 		{/if}
 		<div hidden={analysis}>
 			<PositionEditor
