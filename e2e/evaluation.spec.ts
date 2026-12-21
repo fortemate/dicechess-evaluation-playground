@@ -323,6 +323,8 @@ test('plays a legal turn on the board, submits once and replays the leader', asy
 	await expect(page.getByText('68 legal paths · 23 distinct outcomes')).toBeVisible();
 	await expect(page.getByRole('button', { name: /Played/ })).toContainText('#7');
 	await expect(page.getByText('Different leaders')).toBeVisible();
+	await expect(page.getByText('Your turn ranks first with 1 of 3 models.')).toBeVisible();
+	await expect(page.locator('.labels span').nth(1)).toHaveText('Falcon B');
 	await expect(page.getByRole('button', { name: /Played/ })).toContainText('12 / 216');
 	await expect(page.getByRole('button', { name: /Played/ })).toContainText('#1');
 	await page.getByRole('button', { name: /Leader/ }).click();
@@ -463,6 +465,8 @@ test('retries the original path after replay, keeps the selection and compares a
 	);
 	await submit();
 	await expect(page.getByText('Comparison incomplete')).toBeVisible();
+	await expect(page.getByText('2 of 3 models responded.')).toBeVisible();
+	await expect(page.getByText(/Your turn ranks first/)).toHaveCount(0);
 	await expect(page.getByText(/deadline exceeded/)).toBeVisible();
 	await page.getByRole('button', { name: /Leader/ }).click();
 	await btn('Before').click();
@@ -478,5 +482,8 @@ test('retries the original path after replay, keeps the selection and compares a
 	await expect(page.getByRole('checkbox', { name: 'Falcon B' })).not.toBeChecked();
 	await submit();
 	await expect(page.getByText('Previous attempt · ' + path)).toBeVisible();
+	await page.reload();
+	await btn('Analyze a turn').click();
+	await expect(page.getByRole('checkbox', { name: 'Falcon B' })).not.toBeChecked();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 });

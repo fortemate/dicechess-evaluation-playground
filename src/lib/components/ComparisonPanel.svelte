@@ -2,14 +2,17 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 <script lang="ts">
+	import TurnInsights from '$lib/components/TurnInsights.svelte';
 	import type { Comparison, ModelPin } from '$lib/contracts/comparison.js';
 	let {
+		root,
 		review,
 		previous,
 		chosen,
 		busy,
 		replay,
 	}: {
+		root: string;
 		review: Comparison;
 		previous?: Comparison;
 		chosen: number;
@@ -19,19 +22,6 @@
 	let expanded = $state(false);
 	let copied = $state('');
 	let selected = $derived(review.rows[chosen]);
-	let partial = $derived(review.profiles.some((p) => p.status !== 'ok'));
-	let tied = $derived(review.profiles.some((p) => p.leaderCount > 1));
-	let headline = $derived(
-		partial
-			? 'Comparison incomplete'
-			: review.profiles.length === 1
-				? 'Single model'
-				: review.agreement === 'different'
-					? 'Different leaders'
-					: tied
-						? 'Shared leader with ties'
-						: 'Same leader',
-	);
 	let alternatives = $derived(
 		review.rows.some((r) => !r.played && !r.scores.some((s) => s.rank === 1) && !r.kingCapture),
 	);
@@ -75,7 +65,7 @@
 	<strong>Forced pass · no decision to rank</strong>
 {:else}
 	<div class="summary">
-		<strong>{review.decision === 'forced' ? 'Only one legal outcome' : headline}</strong>
+		<TurnInsights {root} {review} {chosen} {busy} {replay} />
 		<span>
 			Static scores for {review.sideToMove === 'w' ? 'White' : 'Black'} · gap to each leader in percentage
 			points (pp)
@@ -130,7 +120,6 @@
 		>
 			{expanded ? 'Hide alternatives' : 'Show all shortlisted turns'}
 		</button>{/if}
-	<p>The count under each turn shows how many of 216 rolls let your opponent capture your king.</p>
 	{#if selected.equivalentPaths > 1}
 		<details>
 			<summary>{selected.equivalentPaths} paths to this outcome</summary>
