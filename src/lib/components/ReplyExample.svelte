@@ -7,26 +7,37 @@
 
 	let { root, moves }: ReplyRequest = $props();
 	let worker: Worker | undefined;
+	let failed = $state(false);
 	let pending = $state(false);
 	let result = $state<ReturnType<typeof exampleReply>>();
 	function stop() {
-		worker?.terminate();
+		if (worker) {
+			worker.onmessage = null;
+			worker.onerror = null;
+			worker.terminate();
+		}
 		worker = undefined;
 		pending = false;
 	}
 	onDestroy(stop);
+	function fail() {
+		failed = true;
+		stop();
+	}
 	function find() {
 		pending = true;
-		worker = new Worker(new URL('../turn/reply.ts', import.meta.url), { type: 'module' });
-		worker.onmessage = ({ data }) => {
-			result = data;
-			stop();
-		};
-		worker.onerror = () => {
-			result = null;
-			stop();
-		};
-		worker.postMessage({ root, moves: [...moves] });
+		failed = false;
+		try {
+			worker = new Worker(new URL('../turn/reply.ts', import.meta.url), { type: 'module' });
+			worker.onmessage = ({ data }) => {
+				result = data;
+				stop();
+			};
+			worker.onerror = fail;
+			worker.postMessage({ root, moves: [...moves] });
+		} catch {
+			fail();
+		}
 	}
 </script>
 
@@ -38,6 +49,7 @@
 	{:else if pending}
 		<button type="button" onclick={stop}>Cancel reply search</button>
 	{:else}
+		{#if failed}<span>Reply search failed. Try again.</span>{/if}
 		<button type="button" onclick={find}>Show a possible capture</button>
 	{/if}
 </div>

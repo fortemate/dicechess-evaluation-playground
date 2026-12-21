@@ -78,3 +78,19 @@ it('reports one model without implying agreement', () => {
 	expect(screen.getByText('Your turn ranks #3 of 7.')).toBeTruthy();
 	expect(screen.queryByText(/leader/i)).toBeNull();
 });
+
+it('can inspect a risky alternative even after playing an exact win', () => {
+	const data = structuredClone(review);
+	data.rows[0] = { ...data.rows[0], kingCapture: true, threatRolls: null, moves: ['e1e8'] };
+	data.rows[1].threatRolls = 12;
+	render(TurnInsights, {
+		review: data,
+		root: data.fen + ' ' + data.dice,
+		chosen: 1,
+		busy: false,
+		replay: vi.fn(),
+	});
+	expect(screen.getByText('Selected 12 / 216')).toBeTruthy();
+	expect(screen.queryByText(/Played .*216/)).toBeNull();
+	expect(screen.getByRole('button', { name: 'Show a possible capture' })).toBeTruthy();
+});

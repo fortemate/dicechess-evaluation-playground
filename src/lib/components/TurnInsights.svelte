@@ -82,12 +82,17 @@
 					: 'Replay ' + suggestion + ' pick'} · {example.moves.join(' ')}
 		</button>
 	{/if}
-	{#if played.threatRolls !== null && risk.threatRolls !== null}
+	{#if risk.threatRolls !== null}
 		<div class="risk">
 			<span>Rolls allowing your king to be taken next</span>
-			<b>Played {played.threatRolls} / 216</b>
+			{#if played.threatRolls !== null}
+				<b>Played {played.threatRolls} / 216</b>
+			{/if}
 			{#if risk !== played}
-				<b> · {chosen === 0 ? 'Suggested' : 'Selected'} {risk.threatRolls} / 216</b>
+				<b>
+					{played.threatRolls !== null ? ' · ' : ''}{chosen === 0 ? 'Suggested' : 'Selected'}
+					{risk.threatRolls} / 216
+				</b>
 			{/if}
 			{#if selected.threatRolls}
 				{#key chosen}
