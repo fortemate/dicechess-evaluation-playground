@@ -158,3 +158,24 @@ it('binds a recovered comparison to the owner, inputs, models and stable output,
 	expect(store.stamp(subject, input, { ...review, engineVersion: 'changed' })).not.toBe(stamp);
 	expect(store.stamp(subject, input, { ...review, rows: [] })).not.toBe(stamp);
 });
+
+it('passes only bounded worker durations to the owner', async () => {
+	vi.stubEnv('DEEP_REVIEW_SOCKET', 'fixture');
+	const timing = { queueMs: 1200, runMs: 500, limitMs: 5000 };
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(
+			JSON.stringify({ id, state: 'comparing', timing: { ...timing, privateClock: 1 } }),
+		);
+	const service = new Reviews(send);
+	expect(await service.request('GET', id, subject, headers)).toEqual({
+		status: 200,
+		value: { id, state: 'comparing', timing },
+	});
+	for (const invalid of [{ queueMs: -1 }, { runMs: 5000 }, { runMs: 0.25 }, { limitMs: 0 }]) {
+		send.mockResolvedValueOnce(
+			JSON.stringify({ id, state: 'expired', timing: { ...timing, ...invalid } }),
+		);
+		expect(await service.request('GET', id, subject, headers)).toEqual({ status: 503 });
+	}
+});

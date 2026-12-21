@@ -56,9 +56,20 @@ const result = z.object({
 		.optional(),
 	candidates: z.int().positive(),
 });
+// Durations are relative to admission, never timestamps from a private host.
+const timing = z
+	.object({
+		queueMs: z.int().nonnegative(),
+		runMs: z.int().nonnegative(),
+		limitMs: z.int().positive(),
+	})
+	.refine((t) => t.queueMs + t.runMs <= t.limitMs)
+	.optional();
+
 export const deepJob = z.union([
 	z.object({
 		id: z.uuid(),
+		timing,
 		state: z.enum([
 			'queued',
 			'starting',
@@ -70,6 +81,6 @@ export const deepJob = z.union([
 			'expired',
 		]),
 	}),
-	z.object({ id: z.uuid(), state: z.literal('completed'), result }),
+	z.object({ id: z.uuid(), timing, state: z.literal('completed'), result }),
 ]);
 export type DeepJob = z.infer<typeof deepJob>;
