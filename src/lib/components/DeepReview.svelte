@@ -1,0 +1,199 @@
+<!-- SPDX-FileCopyrightText: 2026 Jegors Čemisovs -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+<script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { deepJob, type DeepJob } from '$lib/contracts/deep.js';
+
+	let { ticket }: { ticket: string } = $props();
+	const ru = typeof navigator !== 'undefined' && navigator.language.startsWith('ru');
+	const text = (en: string, ruText: string) => (ru ? ruText : en);
+	const stages = {
+		queued: text('Waiting in queue', 'В очереди'),
+		starting: text('Starting search', 'Запускаем поиск'),
+		searching: text('Finding alternatives', 'Ищем альтернативы'),
+		validating: text('Checking legal moves', 'Проверяем ходы'),
+		comparing: text('Comparing scenarios', 'Сравниваем сценарии'),
+	};
+	const conclusions = {
+		alternative_preferred: text('Search favours the alternative', 'Поиск предпочёл альтернативу'),
+		played_preferred: text(
+			'Search favours your turn in this pair',
+			'В этой паре поиск предпочёл ваш ход',
+		),
+		direction_changed: text('The two samples disagree', 'Выборки дали противоположные результаты'),
+		uncertain: text('No clear advantage', 'Нет уверенного преимущества'),
+		below_threshold: text('The difference is small', 'Разница невелика'),
+	};
+	let job = $state<DeepJob>();
+	let pending = $state(false);
+	let cancelling = $state(false);
+	let error = $state('');
+	let timer: ReturnType<typeof setTimeout>;
+	let disposed = false;
+	let revision = 0;
+	let started = 0;
+	let elapsed = $state(0);
+	const phases = { searching: 1, validating: 2, comparing: 3 };
+	const pp = (value: number) => (value > 0 ? '+' : '') + value.toFixed(2);
+	const active = $derived(job && job.state in stages);
+	async function request(method: 'GET' | 'DELETE' | 'POST', id: string) {
+		const current = ++revision;
+		clearTimeout(timer);
+		error = '';
+		try {
+			const response = await fetch('/api/analysis/deep/' + id, {
+				method,
+				headers: { 'x-deep-review': '1', 'content-type': 'application/json' },
+				keepalive: method === 'DELETE',
+				signal: AbortSignal.timeout(8000),
+			});
+			if (current !== revision) return;
+			if (response.status === 410 || response.status === 404) {
+				job = undefined;
+				error = text(
+					'Review expired. Analyze the turn again.',
+					'Срок разбора истёк. Повторите анализ хода.',
+				);
+				return;
+			}
+			if (response.status === 429) {
+				error = text('Queue full. Try again shortly.', 'Очередь заполнена. Повторите позже.');
+				return;
+			}
+			if (!response.ok) throw new Error();
+			const update = deepJob.parse(await response.json());
+			if (current !== revision) return;
+			if (disposed) {
+				if (method === 'POST') void request('DELETE', update.id);
+				return;
+			}
+			job = update;
+			elapsed = Math.floor((performance.now() - started) / 1000);
+			if (update.state in stages) timer = setTimeout(() => void request('GET', update.id), 900);
+		} catch {
+			if (current === revision)
+				error = text('Could not confirm review status.', 'Не удалось получить статус проверки.');
+		} finally {
+			if (current === revision) {
+				pending = false;
+				cancelling = false;
+			}
+		}
+	}
+	function submit() {
+		started = performance.now();
+		pending = true;
+		job = undefined;
+		void request('POST', ticket);
+	}
+	function cancel() {
+		cancelling = true;
+		void request('DELETE', job!.id);
+	}
+	onDestroy(() => {
+		disposed = true;
+		clearTimeout(timer);
+		if (active && !cancelling) cancel();
+	});
+</script>
+
+<section aria-label={text('Deep review', 'Глубокая проверка')}>
+	<div class="heading">
+		<b>D4 · {text('Deep review', 'Глубокая проверка')}</b>
+		{#if active}
+			<button type="button" disabled={cancelling} onclick={cancel}>
+				{cancelling ? text('Cancelling…', 'Отменяем…') : text('Cancel', 'Отменить')}
+			</button>
+		{:else if job?.state !== 'completed'}
+			<button type="button" disabled={pending} onclick={submit}>
+				{pending ? text('Submitting…', 'Отправляем…') : text('Check deeper', 'Проверить глубже')}
+			</button>
+		{/if}
+	</div>
+	<div role="status">
+		{#if job?.state === 'completed'}
+			{@const result = job.result}
+			<strong>{conclusions[result.outcome]}</strong>
+			<p>{text('Alternative', 'Альтернатива')} · {result.moves.join(' → ')}</p>
+			<p>{text('States compared', 'Позиций в сравнении')} · {result.candidates}</p>
+			<p>{text('Alternative minus played turn, pp', 'Альтернатива минус сыгранный ход, п.п.')}</p>
+			<p>
+				{text('Selection', 'Отбор')}
+				{pp(result.selection)} · {text('Confirmation', 'Проверка')}
+				{pp(result.confirmation)}
+			</p>
+			<p>
+				{text('95% interval', 'Интервал 95%')} [{pp(result.interval[0])}, {pp(result.interval[1])}]
+			</p>
+		{:else if job?.state === 'cancelled'}{text('Review cancelled.', 'Проверка отменена.')}
+		{:else if job?.state === 'failed'}{text(
+				'Search failed. Try again.',
+				'Ошибка поиска. Попробуйте ещё раз.',
+			)}
+		{:else if job?.state === 'expired'}{text('Search timed out.', 'Время поиска истекло.')}
+		{:else if job && !error}
+			{@const stage = stages[job.state]}
+			<p>
+				{#if job.state !== 'queued' && job.state !== 'starting'}
+					{phases[job.state]}/3 ·
+				{/if}
+				{stage} · {elapsed}
+				{text('s', 'с')}
+			</p>
+			<progress aria-label={stage}></progress>
+		{/if}
+	</div>
+	{#if error}
+		<p role="alert">{error}</p>
+		{#if active}<button type="button" onclick={() => void request('GET', job!.id)}>
+				{text('Refresh status', 'Обновить статус')}
+			</button>{/if}
+	{/if}
+</section>
+
+<style>
+	section {
+		padding: 0.75rem;
+		background: #102a31;
+		border: 1px solid #29605e;
+		border-radius: 0.6rem;
+		font-size: 0.86rem;
+		color: #d5eeeb;
+		overflow-wrap: anywhere;
+	}
+	.heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		flex-wrap: wrap;
+	}
+	button {
+		padding: 0.5rem 0.75rem;
+		cursor: pointer;
+		background: #9ce8d7;
+		color: #093136;
+		border: 0;
+		border-radius: 0.45rem;
+		font-weight: 600;
+	}
+	button:hover {
+		background: #bcffee;
+	}
+	button:disabled {
+		opacity: 0.6;
+		cursor: wait;
+	}
+	p,
+	[role='status']:not(:empty) {
+		margin: 0.4rem 0 0;
+	}
+	progress {
+		width: 100%;
+		accent-color: #74ebc1;
+	}
+	[role='alert'] {
+		color: #ffd39e;
+	}
+</style>

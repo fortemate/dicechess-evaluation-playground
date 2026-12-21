@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { Reviews } from './deep.js';
 import { comparisonRequest, type ComparisonRequest } from '$lib/contracts/comparison.js';
 import { turnRequest, type TurnRequest } from '#lib/contracts/turn.js';
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
@@ -113,15 +114,15 @@ function getClientAddress(event: RequestEvent): string | undefined {
 	}
 }
 
-async function authenticationFailureResponse(
+async function authenticate(
 	event: RequestEvent,
 	validator: CloudflareAccessValidator,
-): Promise<Response | undefined> {
+): Promise<Response | { subject?: string }> {
 	const authResult = await validator.validateRequest(
 		event.request.headers,
 		getClientAddress(event),
 	);
-	if (authResult.authenticated) return undefined;
+	if (authResult.authenticated) return authResult;
 	return errorResponse(401, {
 		code: 'AUTHENTICATION_FAILURE',
 		error: getPublicEvaluationErrorMessage('AUTHENTICATION_FAILURE'),
@@ -207,6 +208,8 @@ async function evaluateRequest(
 	request: ParsedEvaluationRequest | TurnRequest | ComparisonRequest | 'profiles',
 	signal: AbortSignal,
 	correlationId: string,
+	reviews: Reviews,
+	subject?: string,
 ): Promise<Response> {
 	const startTime = performance.now();
 	try {
@@ -217,8 +220,17 @@ async function evaluateRequest(
 				typeof request.profiles[0] === 'string'
 					? await client.analyzeTurn(request as TurnRequest, signal)
 					: await client.compare(request as ComparisonRequest, signal);
+			const deepTicket =
+				review.schemaVersion === 2
+					? reviews.remember(subject, request as ComparisonRequest, review)
+					: undefined;
 			return jsonResponse(
-				{ ...review, latencyMs: Math.round(performance.now() - startTime), correlationId },
+				{
+					...review,
+					deepTicket,
+					latencyMs: Math.round(performance.now() - startTime),
+					correlationId,
+				},
 				200,
 				correlationId,
 			);
@@ -252,11 +264,12 @@ async function evaluateRequest(
 }
 
 export function createGateway(deps: EvaluateHandlerDependencies = {}) {
+	const reviews = new Reviews();
 	let cachedConfig = deps.config;
 	let cachedValidator = deps.validator;
 	let cachedClient = deps.client;
 
-	return (analysis: boolean | 'profiles'): RequestHandler =>
+	return (analysis: boolean | 'profiles' | 'deep'): RequestHandler =>
 		async (event: RequestEvent): Promise<Response> => {
 			if (analysis && !turnsEnabled())
 				return errorResponse(404, { code: 'INVALID_REQUEST', error: 'Turn review is disabled' });
@@ -281,18 +294,41 @@ export function createGateway(deps: EvaluateHandlerDependencies = {}) {
 			const sizeError = oversizedContentLengthResponse(event.request, config.maxRequestBodyBytes);
 			if (sizeError) return sizeError;
 
-			const authError = await authenticationFailureResponse(event, validator);
-			if (authError) return authError;
+			const auth = await authenticate(event, validator);
+			if (auth instanceof Response) return auth;
+			if (analysis === 'deep') {
+				const response = await reviews.request(
+					event.request.method,
+					event.params.id!,
+					auth.subject,
+					event.request.headers,
+				);
+				return jsonResponse(response.value ?? {}, response.status);
+			}
 
 			if (analysis === 'profiles')
-				return evaluateRequest(client, analysis, event.request.signal, correlationId);
+				return evaluateRequest(
+					client,
+					analysis,
+					event.request.signal,
+					correlationId,
+					reviews,
+					auth.subject,
+				);
 			const request = await parseEvaluationRequest(
 				event.request,
 				config.maxRequestBodyBytes,
 				analysis,
 			);
 			if (request instanceof Response) return request;
-			return evaluateRequest(client, request, event.request.signal, correlationId);
+			return evaluateRequest(
+				client,
+				request,
+				event.request.signal,
+				correlationId,
+				reviews,
+				auth.subject,
+			);
 		};
 }
 
