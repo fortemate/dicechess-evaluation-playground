@@ -211,3 +211,108 @@ it.each(
 	await click();
 	expect(await screen.findByText(/Could not confirm/)).toBeTruthy();
 });
+
+const timed = (state: string, queueMs: number, runMs: number) =>
+	Response.json({ id, state, timing: { queueMs, runMs, limitMs: 135000 } });
+const retry = 'Retry deep review';
+
+it('keeps the wait separate, stops at timeout and retries once with a fresh verified ticket', async () => {
+	const renewed = crypto.randomUUID();
+	const admission = Promise.withResolvers<Response>();
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(timed('queued', 65000, 0))
+		.mockResolvedValueOnce(timed('comparing', 75000, 9000))
+		.mockResolvedValueOnce(timed('expired', 74900, 60100))
+		.mockReturnValueOnce(admission.promise)
+		.mockResolvedValueOnce(
+			Response.json({
+				id: crypto.randomUUID(),
+				state: 'queued',
+				timing: { queueMs: 0, runMs: 0, limitMs: 135000 },
+			}),
+		)
+		.mockResolvedValueOnce(state('cancelled'));
+	vi.stubGlobal('fetch', send);
+	render(DeepReview, props);
+	await click();
+	const timer = await screen.findByRole('timer');
+	expect(timer.textContent).toContain('Queue 1:05');
+	await screen.findByText(/Comparing scenarios/, {}, { timeout: 3000 });
+	expect(timer.textContent).toContain('Queue 1:15');
+	expect(timer.textContent).toContain('Calculation 0:09');
+	await screen.findByText(/Search timed out/, {}, { timeout: 3000 });
+	expect(timer.textContent).toContain('Queue 1:15');
+	expect(timer.textContent).toContain('Calculation 1:00');
+	expect(timer.textContent).toContain('Total 2:15 / 2:15');
+	expect(send).toHaveBeenCalledTimes(3);
+	await click(retry);
+	expect(screen.getByRole('button', { name: 'Restoring…' }).hasAttribute('disabled')).toBe(true);
+	expect(send.mock.calls[3][0]).toBe('/api/analysis/turn');
+	expect(JSON.parse(send.mock.calls[3][1].body)).toEqual(input);
+	admission.resolve(Response.json({ deepTicket: renewed, deepStamp: props.stamp }));
+	await screen.findByText(/Waiting in queue/);
+	expect(send).toHaveBeenCalledTimes(5);
+	expect(send.mock.calls[4][0]).toBe('/api/analysis/deep/' + renewed);
+	expect(timer.textContent).toContain('Total 0:00 / 2:15');
+	await click('Cancel');
+	expect(await screen.findByText('Review cancelled.')).toBeTruthy();
+});
+
+it('refuses a timeout retry after the account or comparison changes', async () => {
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(state('expired'))
+		.mockResolvedValueOnce(
+			Response.json({ deepTicket: crypto.randomUUID(), deepStamp: 'changed' }),
+		);
+	vi.stubGlobal('fetch', send);
+	render(DeepReview, props);
+	await click();
+	await screen.findByText(/Search timed out/);
+	await click(retry);
+	expect(await screen.findByText(/could not be verified/)).toBeTruthy();
+	expect(send).toHaveBeenCalledTimes(2);
+	expect(screen.queryByRole('button')).toBeNull();
+});
+
+it('keeps retry available through storage pressure and a full queue', async () => {
+	const fresh = () => Response.json({ deepTicket: crypto.randomUUID(), deepStamp: props.stamp });
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(state('expired'))
+		.mockResolvedValueOnce(Response.json({ deepTicket: null, deepStamp: props.stamp }))
+		.mockResolvedValueOnce(fresh())
+		.mockResolvedValueOnce(new Response(null, { status: 429 }))
+		.mockResolvedValueOnce(fresh())
+		.mockResolvedValueOnce(completed(undefined));
+	vi.stubGlobal('fetch', send);
+	render(DeepReview, props);
+	await click();
+	await screen.findByText(/Search timed out/);
+	await click(retry);
+	expect(await screen.findByText(/storage is full/)).toBeTruthy();
+	await click(retry);
+	expect(await screen.findByText(/Queue full/)).toBeTruthy();
+	await click(retry);
+	expect(await screen.findByText(/Search favours your turn/)).toBeTruthy();
+	expect(send).toHaveBeenCalledTimes(6);
+});
+
+it('explains an earlier calculation timeout and abandons a retry when leaving', async () => {
+	const restore = Promise.withResolvers<Response>();
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(timed('expired', 1000, 40000))
+		.mockReturnValueOnce(restore.promise);
+	vi.stubGlobal('fetch', send);
+	const { unmount } = render(DeepReview, props);
+	await click();
+	expect(await screen.findByText(/own time limit/)).toBeTruthy();
+	await click(retry);
+	unmount();
+	expect(send.mock.calls[1][1].signal.aborted).toBe(true);
+	restore.resolve(Response.json({ deepTicket: crypto.randomUUID(), deepStamp: props.stamp }));
+	await restore.promise;
+	expect(send).toHaveBeenCalledTimes(2);
+});

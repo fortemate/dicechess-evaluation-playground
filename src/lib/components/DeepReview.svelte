@@ -17,7 +17,7 @@
 	const ru = typeof navigator !== 'undefined' && navigator.language.startsWith('ru');
 	const text = (en: string, ruText: string) => (ru ? ruText : en);
 	const stages = {
-		queued: text('Waiting in queue', 'В очереди'),
+		queued: text('Waiting in queue', 'Ожидаем начала расчёта'),
 		starting: text('Starting search', 'Запускаем поиск'),
 		searching: text('Finding alternatives', 'Ищем альтернативы'),
 		validating: text('Checking legal moves', 'Проверяем ходы'),
@@ -53,6 +53,10 @@
 	const phases = { searching: 1, validating: 2, comparing: 3 };
 	const pp = (value: number) => (value > 0 ? '+' : '') + value.toFixed(2);
 	const active = $derived(job && job.state in stages);
+	const timedOut = $derived(job?.state === 'expired');
+	function duration(seconds: number) {
+		return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+	}
 	async function restore() {
 		if (disposed) return;
 		restoring = true;
@@ -80,7 +84,7 @@
 			}
 			if (!data.deepTicket) return;
 			currentTicket = z.uuid().parse(data.deepTicket);
-			restored = true;
+			restored = !timedOut;
 		} catch {
 			if (!disposed)
 				error = text(
@@ -147,12 +151,23 @@
 			}
 		}
 	}
-	function submit() {
-		restored = false;
-		started = performance.now();
+	async function submit() {
+		if (pending || restoring || disposed) return;
 		pending = true;
-		job = undefined;
-		void request('POST', currentTicket!);
+		restored = false;
+		// A retry is an explicit new request. Verify the current owner and original
+		// comparison again, even if the previous ticket is still in memory.
+		if (timedOut) {
+			await restore();
+			if (disposed || !currentTicket) {
+				pending = false;
+				return;
+			}
+		} else {
+			job = undefined;
+		}
+		started = performance.now();
+		await request('POST', currentTicket!);
 	}
 	function cancel() {
 		cancelling = true;
@@ -173,6 +188,14 @@
 			<button type="button" disabled={cancelling} onclick={cancel}>
 				{cancelling ? text('Cancelling…', 'Отменяем…') : text('Cancel', 'Отменить')}
 			</button>
+		{:else if timedOut && !changed}
+			<button type="button" disabled={pending || restoring} onclick={submit}>
+				{restoring
+					? text('Restoring…', 'Восстанавливаем…')
+					: pending
+						? text('Submitting…', 'Отправляем…')
+						: text('Retry deep review', 'Запустить снова')}
+			</button>
 		{:else if !currentTicket}
 			{#if !changed}
 				<button type="button" disabled={restoring} onclick={restore}>
@@ -187,6 +210,18 @@
 			</button>
 		{/if}
 	</div>
+	{#if job?.timing}
+		{@const t = job.timing}
+		{@const wait = Math.round(t.queueMs / 1000)}
+		{@const total = Math.round((t.queueMs + t.runMs) / 1000)}
+		<div class="timing" role="timer" aria-label={text('Review time', 'Время проверки')}>
+			<span>{text('Queue', 'В очереди')} <b>{duration(wait)}</b></span>
+			<span>{text('Calculation', 'Расчёт')} <b>{duration(total - wait)}</b></span>
+			<span>
+				{text('Total', 'Всего')} <b>{duration(total)} / {duration(Math.round(t.limitMs / 1000))}</b>
+			</span>
+		</div>
+	{/if}
 	<div role="status">
 		{#if changed}
 			{text(
@@ -273,15 +308,28 @@
 				'Search failed. Try again.',
 				'Ошибка поиска. Попробуйте ещё раз.',
 			)}
-		{:else if job?.state === 'expired'}{text('Search timed out.', 'Время поиска истекло.')}
+		{:else if job?.state === 'expired'}
+			{#if !restoring && !pending}
+				{text('Search timed out.', 'Время проверки истекло.')}
+				{#if job.timing && job.timing.queueMs + job.timing.runMs < job.timing.limitMs}
+					{text(
+						'The calculation reached its own time limit.',
+						'Сработал отдельный лимит времени на расчёт.',
+					)}
+				{/if}
+				{text(
+					'Your static scores are still available. Retry to verify the turn and start a new search.',
+					'Статические оценки остались на экране. При повторном запуске мы проверим исходный ход и начнём новый поиск.',
+				)}
+			{/if}
 		{:else if job && !error}
 			{@const stage = stages[job.state]}
 			<p>
 				{#if job.state !== 'queued' && job.state !== 'starting'}
 					{phases[job.state]}/3 ·
 				{/if}
-				{stage} · {elapsed}
-				{text('s', 'с')}
+				{stage}{#if !job.timing}
+					· {elapsed} {text('s', 'с')}{/if}
 			</p>
 			<progress aria-label={stage}></progress>
 		{/if}
@@ -330,6 +378,19 @@
 	p,
 	[role='status']:not(:empty) {
 		margin: 0.4rem 0 0;
+	}
+	.timing {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.3rem 1rem;
+		margin-top: 0.6rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.timing span {
+		white-space: nowrap;
+	}
+	.timing b {
+		color: #9ce8d7;
 	}
 	.leaders,
 	.model {
