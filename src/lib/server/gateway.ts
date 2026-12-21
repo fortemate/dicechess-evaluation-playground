@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import { Reviews } from './deep.js';
-import { comparisonRequest, type ComparisonRequest } from '$lib/contracts/comparison.js';
+import {
+	comparisonRequest,
+	type Comparison,
+	type ComparisonRequest,
+} from '$lib/contracts/comparison.js';
 import { turnRequest, type TurnRequest } from '#lib/contracts/turn.js';
 import type { RequestEvent, RequestHandler } from '@sveltejs/kit';
 import { canonicalizeFen, validateFen } from '#lib/position/fen.js';
@@ -228,6 +232,10 @@ async function evaluateRequest(
 				{
 					...review,
 					deepTicket,
+					deepStamp:
+						deepTicket === undefined
+							? undefined
+							: reviews.stamp(subject!, request as ComparisonRequest, review as Comparison),
 					latencyMs: Math.round(performance.now() - startTime),
 					correlationId,
 				},

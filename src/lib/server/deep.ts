@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Jegors Čemisovs
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { z } from 'zod';
 import { deepJob } from '$lib/contracts/deep.js';
@@ -24,7 +24,24 @@ export function socketRequest(path: string, payload: unknown): Promise<string> {
 	});
 }
 
+const capacity = 128;
+const perOwner = 8;
+const lifetime = 300_000;
+
 export class Reviews {
+	private readonly stampKey = randomBytes(32);
+	// Compare fresh evaluations without exposing the owner or retaining expired snapshots.
+	// The stamp is never accepted as authorization to run a job.
+	stamp(subject: string, input: ComparisonRequest, result: Comparison) {
+		const profiles = result.profiles.map(({ model, status, leaderCount }) => ({
+			model,
+			status,
+			leaderCount,
+		}));
+		return createHmac('sha256', this.stampKey)
+			.update(JSON.stringify([subject, input, { ...result, profiles }]))
+			.digest('base64url');
+	}
 	// Keep a bounded, short-lived copy of verified comparisons. Never accept browser scores.
 	private entries = new Map<
 		string,
@@ -41,16 +58,20 @@ export class Reviews {
 			input.fen.split(' ').length !== 6
 		)
 			return;
-		const id = crypto.randomUUID();
-		this.prune();
-		this.entries.set(id, { subject, input, result, expires: Date.now() + 300000 });
-		return id;
-	}
-	private prune() {
-		for (const [id, entry] of this.entries) {
-			if (entry.expires > Date.now() && this.entries.size < 128) break;
-			this.entries.delete(id);
+		const now = Date.now();
+		const owned: string[] = [];
+		for (const [key, entry] of this.entries) {
+			if (entry.expires <= now) this.entries.delete(key);
+			else if (entry.subject === subject) owned.push(key);
 		}
+		// Never free space by evicting another owner's live ticket.
+		if (owned.length >= perOwner || this.entries.size >= capacity) {
+			if (!owned.length) return null;
+			this.entries.delete(owned[0]);
+		}
+		const id = crypto.randomUUID();
+		this.entries.set(id, { subject, input, result, expires: now + lifetime });
+		return id;
 	}
 	async request(action: string, id: string, subject: string | undefined, headers: Headers) {
 		const path = process.env.DEEP_REVIEW_SOCKET;

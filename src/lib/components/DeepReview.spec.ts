@@ -6,6 +6,14 @@ import { it, expect, afterEach, vi } from 'vitest';
 import DeepReview from './DeepReview.svelte';
 const ticket = crypto.randomUUID();
 const id = crypto.randomUUID();
+const input = {
+	fen: 'fixture w - - 0 1',
+	ruleset: 'standard-dicechess-v1' as const,
+	dice: 'NPK',
+	playedMoves: ['e2e4'],
+	profiles: [{ id: 'standard-kcp' as const, version: 'v', sha256: 'a'.repeat(64) }],
+};
+const props = { ticket, stamp: 'verified', input };
 const state = (state: string) => Response.json({ id, state });
 const click = (name = 'Check deeper') => fireEvent.click(screen.getByRole('button', { name }));
 afterEach(() => vi.unstubAllGlobals());
@@ -19,7 +27,7 @@ it('shows queue pressure, retries, and discards a late poll after cancellation',
 		.mockReturnValueOnce(late.promise)
 		.mockResolvedValueOnce(state('cancelled'));
 	vi.stubGlobal('fetch', send);
-	render(DeepReview, { ticket });
+	render(DeepReview, props);
 	await click();
 	expect(await screen.findByText(/Queue full/)).toBeTruthy();
 	await click();
@@ -37,7 +45,7 @@ it('cancels a job accepted after its review was removed', async () => {
 	const late = Promise.withResolvers<Response>();
 	const send = vi.fn().mockReturnValueOnce(late.promise).mockResolvedValueOnce(state('cancelled'));
 	vi.stubGlobal('fetch', send);
-	const { unmount } = render(DeepReview, { ticket });
+	const { unmount } = render(DeepReview, props);
 	await click();
 	unmount();
 	late.resolve(state('queued'));
@@ -64,10 +72,73 @@ it('keeps inconclusive results distinct from a recommendation after a connection
 			}),
 		);
 	vi.stubGlobal('fetch', send);
-	render(DeepReview, { ticket });
+	render(DeepReview, props);
 	await click();
 	expect(await screen.findByText(/Could not confirm/, {}, { timeout: 3000 })).toBeTruthy();
 	await click('Refresh status');
 	expect(await screen.findByText('The two samples disagree')).toBeTruthy();
 	expect(screen.getByText(/e2e4/)).toBeTruthy();
+});
+
+it('restores exactly the played comparison once and waits for an explicit new search', async () => {
+	const renewed = crypto.randomUUID();
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(new Response(null, { status: 410 }))
+		.mockResolvedValueOnce(Response.json({ deepTicket: renewed, deepStamp: props.stamp }))
+		.mockResolvedValueOnce(state('cancelled'));
+	vi.stubGlobal('fetch', send);
+	render(DeepReview, props);
+	await click();
+	expect(await screen.findByText(/Review restored/)).toBeTruthy();
+	expect(send).toHaveBeenCalledTimes(2);
+	expect(send.mock.calls[1][0]).toBe('/api/analysis/turn');
+	expect(JSON.parse(send.mock.calls[1][1].body)).toEqual(input);
+	await click();
+	expect(send.mock.calls[2][0]).toBe('/api/analysis/deep/' + renewed);
+	expect(await screen.findByText('Review cancelled.')).toBeTruthy();
+});
+
+it('does not launch a different or incomplete comparison', async () => {
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(new Response(null, { status: 410 }))
+		.mockResolvedValueOnce(Response.json({ deepTicket: id, deepStamp: 'changed' }));
+	vi.stubGlobal('fetch', send);
+	render(DeepReview, props);
+	await click();
+	expect(await screen.findByText(/could not be verified/)).toBeTruthy();
+	expect(screen.queryByRole('button')).toBeNull();
+	expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('can retry a busy refresh without replaying the expired ticket', async () => {
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(new Response(null, { status: 410 }))
+		.mockResolvedValueOnce(new Response(null, { status: 429 }))
+		.mockResolvedValueOnce(Response.json({ deepTicket: id, deepStamp: props.stamp }));
+	vi.stubGlobal('fetch', send);
+	render(DeepReview, props);
+	await click();
+	expect(await screen.findByText(/Could not restore/)).toBeTruthy();
+	await click('Restore review');
+	expect(await screen.findByText(/Review restored/)).toBeTruthy();
+	expect(send.mock.calls[2][0]).toBe('/api/analysis/turn');
+});
+
+it('aborts recovery on leaving the original comparison', async () => {
+	const late = Promise.withResolvers<Response>();
+	const send = vi
+		.fn()
+		.mockResolvedValueOnce(new Response(null, { status: 410 }))
+		.mockReturnValueOnce(late.promise);
+	vi.stubGlobal('fetch', send);
+	const { unmount } = render(DeepReview, props);
+	await click();
+	await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+	unmount();
+	expect(send.mock.calls[1][1].signal.aborted).toBe(true);
+	late.resolve(Response.json({ deepTicket: id, deepStamp: props.stamp }));
+	expect(send).toHaveBeenCalledTimes(2);
 });

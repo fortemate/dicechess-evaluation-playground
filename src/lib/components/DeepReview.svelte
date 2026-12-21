@@ -2,10 +2,18 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { deepJob, type DeepJob } from '$lib/contracts/deep.js';
 
-	let { ticket }: { ticket: string } = $props();
+	import type { ComparisonRequest } from '$lib/contracts/comparison.js';
+	import { z } from 'zod';
+	let { ticket, stamp, input }: { ticket: string | null; stamp: string; input: ComparisonRequest } =
+		$props();
+	let currentTicket = $state(untrack(() => ticket));
+	let restoring = $state(false);
+	let restored = $state(false);
+	let changed = $state(false);
+	const lifetime = new AbortController();
 	const ru = typeof navigator !== 'undefined' && navigator.language.startsWith('ru');
 	const text = (en: string, ruText: string) => (ru ? ruText : en);
 	const stages = {
@@ -37,6 +45,44 @@
 	const phases = { searching: 1, validating: 2, comparing: 3 };
 	const pp = (value: number) => (value > 0 ? '+' : '') + value.toFixed(2);
 	const active = $derived(job && job.state in stages);
+	async function restore() {
+		if (disposed) return;
+		restoring = true;
+		restored = false;
+		currentTicket = null;
+		error = '';
+		try {
+			const response = await fetch('/api/analysis/turn', {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify(input),
+				signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(16000)]),
+			});
+			if (disposed) return;
+			if (response.status === 422) {
+				changed = true;
+				return;
+			}
+			if (!response.ok) throw new Error();
+			const data = await response.json();
+			if (disposed) return;
+			if (data.deepStamp !== stamp) {
+				changed = true;
+				return;
+			}
+			if (!data.deepTicket) return;
+			currentTicket = z.uuid().parse(data.deepTicket);
+			restored = true;
+		} catch {
+			if (!disposed)
+				error = text(
+					'Could not restore this review. Try again.',
+					'Не удалось восстановить разбор. Попробуйте ещё раз.',
+				);
+		} finally {
+			restoring = false;
+		}
+	}
 	async function request(method: 'GET' | 'DELETE' | 'POST', id: string) {
 		const current = ++revision;
 		clearTimeout(timer);
@@ -49,11 +95,15 @@
 				signal: AbortSignal.timeout(8000),
 			});
 			if (current !== revision) return;
-			if (response.status === 410 || response.status === 404) {
+			if (response.status === 410 && method === 'POST') {
+				await restore();
+				return;
+			}
+			if (response.status === 404) {
 				job = undefined;
 				error = text(
-					'Review expired. Analyze the turn again.',
-					'Срок разбора истёк. Повторите анализ хода.',
+					'Job unavailable. You can start another review.',
+					'Задание недоступно. Можно запустить проверку заново.',
 				);
 				return;
 			}
@@ -82,10 +132,11 @@
 		}
 	}
 	function submit() {
+		restored = false;
 		started = performance.now();
 		pending = true;
 		job = undefined;
-		void request('POST', ticket);
+		void request('POST', currentTicket!);
 	}
 	function cancel() {
 		cancelling = true;
@@ -93,6 +144,7 @@
 	}
 	onDestroy(() => {
 		disposed = true;
+		lifetime.abort();
 		clearTimeout(timer);
 		if (active && !cancelling) cancel();
 	});
@@ -105,6 +157,14 @@
 			<button type="button" disabled={cancelling} onclick={cancel}>
 				{cancelling ? text('Cancelling…', 'Отменяем…') : text('Cancel', 'Отменить')}
 			</button>
+		{:else if !currentTicket}
+			{#if !changed}
+				<button type="button" disabled={restoring} onclick={restore}>
+					{restoring
+						? text('Restoring…', 'Восстанавливаем…')
+						: text('Restore review', 'Восстановить разбор')}
+				</button>
+			{/if}
 		{:else if job?.state !== 'completed'}
 			<button type="button" disabled={pending} onclick={submit}>
 				{pending ? text('Submitting…', 'Отправляем…') : text('Check deeper', 'Проверить глубже')}
@@ -112,7 +172,22 @@
 		{/if}
 	</div>
 	<div role="status">
-		{#if job?.state === 'completed'}
+		{#if changed}
+			{text(
+				'The original comparison could not be verified. Analyze the turn again.',
+				'Исходный разбор подтвердить не удалось. Повторите анализ хода.',
+			)}
+		{:else if restored}
+			{text(
+				'Review restored. Choose Check deeper to start the search.',
+				'Разбор восстановлен. Для запуска поиска нажмите «Проверить глубже».',
+			)}
+		{:else if !currentTicket && !restoring && !error}
+			{text(
+				'Review storage is full. Retry shortly.',
+				'Хранилище разборов заполнено. Повторите позже.',
+			)}
+		{:else if job?.state === 'completed'}
 			{@const result = job.result}
 			<strong>{conclusions[result.outcome]}</strong>
 			<p>{text('Alternative', 'Альтернатива')} · {result.moves.join(' → ')}</p>

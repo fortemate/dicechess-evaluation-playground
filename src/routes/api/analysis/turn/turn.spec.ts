@@ -139,3 +139,54 @@ it('protects discovery and forwards only complete matching pinned responses', as
 		}),
 	);
 });
+
+it('renews eligible snapshots without exposing a different comparison under the original stamp', async () => {
+	vi.stubEnv('DEEP_REVIEW_SOCKET', 'fixture');
+	const handler = enable();
+	const model = { id: 'standard-kcp', version: 'fixture', sha256: 'b'.repeat(64) };
+	const req = {
+		...input,
+		fen: INITIAL_FEN + ' 0 1',
+		dice: 'NPK',
+		profiles: [model],
+		playedMoves: ['e2e4', 'g1f3', 'e1e2'],
+	};
+	const mock = vi.fn();
+	vi.stubGlobal('fetch', mock);
+	async function submit(elapsedMs: number, engineVersion: string) {
+		mock.mockResolvedValueOnce(
+			Response.json({
+				...req,
+				schemaVersion: 2,
+				engineVersion,
+				sideToMove: 'w',
+				decision: 'choice',
+				pathsEvaluated: 68,
+				positionsEvaluated: 23,
+				agreement: 'incomplete',
+				profiles: [{ model, leaderCount: 1, status: 'ok', elapsedMs }],
+				rows: [
+					{
+						played: true,
+						moves: req.playedMoves,
+						scores: [{ id: model.id, score: 0.5, rank: 1, gapPP: 0 }],
+						equivalentPaths: 1,
+						otherPaths: [],
+						kingCapture: false,
+						threatRolls: 0,
+					},
+				],
+			}),
+		);
+		const result = await handler(event(req));
+		expect(result.status).toBe(200);
+		return result.json();
+	}
+	const original = await submit(10, 'fixture');
+	const fresh = await submit(40, 'fixture');
+	expect(fresh.deepTicket).toBeTypeOf('string');
+	expect(fresh.deepTicket).not.toEqual(original.deepTicket);
+	expect(fresh.deepStamp).toBeTypeOf('string');
+	expect(fresh.deepStamp).toBe(original.deepStamp);
+	expect((await submit(10, 'changed')).deepStamp).not.toBe(original.deepStamp);
+});

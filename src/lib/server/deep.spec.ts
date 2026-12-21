@@ -114,3 +114,47 @@ it('authenticates all methods, bounds socket replies and handles a missing servi
 	}
 	await expect(socketRequest(path, {})).rejects.toThrow();
 });
+
+it('protects another owner during churn and expires only the oldest local entry', async () => {
+	vi.stubEnv('DEEP_REVIEW_SOCKET', 'fixture');
+	const send = vi.fn().mockResolvedValue(JSON.stringify({ id, state: 'queued' }));
+	const store = new Reviews(send);
+	const a = store.remember('a', input, review)!;
+	const b = store.remember('b', input, review)!;
+	for (let i = 0; i < 256; i++) store.remember('b', input, review);
+	expect((await store.request('POST', a, 'a', headers)).status).toBe(202);
+	expect((await store.request('POST', a, 'b', headers)).status).toBe(410);
+	expect((await store.request('POST', b, 'b', headers)).status).toBe(410);
+	expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps global admission bounded without displacing other users and reclaims expired slots', async () => {
+	vi.stubEnv('DEEP_REVIEW_SOCKET', 'fixture');
+	const store = new Reviews(vi.fn().mockResolvedValue(JSON.stringify({ id, state: 'queued' })));
+	const first = store.remember('0', input, review)!;
+	for (let i = 1; i < 128; i++) expect(store.remember(String(i), input, review)).toBeTruthy();
+	expect(store.remember('overflow', input, review)).toBeNull();
+	expect(store.remember('2', input, review)).toBeTruthy();
+	expect((await store.request('POST', first, '0', headers)).status).toBe(202);
+	const now = Date.now();
+	vi.spyOn(Date, 'now').mockReturnValue(now + 300001);
+	expect(store.remember('overflow', input, review)).toBeTruthy();
+	expect((await store.request('POST', first, '0', headers)).status).toBe(410);
+});
+
+it('binds a recovered comparison to the owner, inputs, models and stable output, ignoring timing', () => {
+	const store = new Reviews();
+	const stamp = store.stamp(subject, input, review);
+	const timed = { ...review, profiles: [{ ...review.profiles[0], elapsedMs: 91 }] };
+	expect(store.stamp(subject, input, timed)).toBe(stamp);
+	expect(store.stamp('changed', input, review)).not.toBe(stamp);
+	for (const delta of [
+		{ fen: 'other' },
+		{ playedMoves: ['e2e4'] },
+		{ dice: 'NNK' },
+		{ profiles: [{ id: 'standard-kcp' as const, version: 'changed', sha256: 'b'.repeat(64) }] },
+	])
+		expect(store.stamp(subject, { ...input, ...delta }, review)).not.toBe(stamp);
+	expect(store.stamp(subject, input, { ...review, engineVersion: 'changed' })).not.toBe(stamp);
+	expect(store.stamp(subject, input, { ...review, rows: [] })).not.toBe(stamp);
+});
