@@ -4,9 +4,9 @@
 import { z } from 'zod';
 import { turnRequest } from '$lib/contracts/turn.js';
 
-const id = z.enum(['standard-kcp', 'falcon-static-v1', 'falcon-static-v2']);
+export const profileId = z.enum(['standard-kcp', 'falcon-static-v1', 'falcon-static-v2']);
 const version = z.string().trim().min(1).max(256);
-const model = z.object({ id, version, sha256: z.string().regex(/^[a-f0-9]{64}$/) });
+const model = z.object({ id: profileId, version, sha256: z.string().regex(/^[a-f0-9]{64}$/) });
 export type ModelPin = z.infer<typeof model>;
 export const registry = z
 	.array(model)
@@ -29,7 +29,7 @@ const column = z.object({
 	leaderCount: z.int().nonnegative(),
 });
 const cell = z.object({
-	id,
+	id: profileId,
 	rank: z.int().positive(),
 	score: z.number().min(0).max(1),
 	gapPP: z.number().min(0).max(100),

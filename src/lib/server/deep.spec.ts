@@ -86,7 +86,7 @@ it('authenticates all methods, bounds socket replies and handles a missing servi
 		socket.once('data', (data) => {
 			const msg = JSON.parse(data.toString());
 			if (msg.wait) return socket.setTimeout(3500, () => socket.destroy());
-			socket.end(msg.big ? 'x'.repeat(8193) : JSON.stringify({ id, state: 'cancelled' }));
+			socket.end(msg.big ? 'x'.repeat(16 * 1024 + 1) : JSON.stringify({ id, state: 'cancelled' }));
 		});
 	});
 	try {

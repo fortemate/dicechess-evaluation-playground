@@ -142,3 +142,72 @@ it('aborts recovery on leaving the original comparison', async () => {
 	late.resolve(Response.json({ deepTicket: id, deepStamp: props.stamp }));
 	expect(send).toHaveBeenCalledTimes(2);
 });
+
+const samplePair = {
+	moves: ['g1f3'],
+	outcome: 'target_preferred',
+	selection: 3,
+	confirmation: 2.5,
+	interval: [1, 4],
+};
+const same = { moves: ['e2e4'], outcome: 'same' };
+const completed = (leaders: unknown, outcome = 'played_preferred') =>
+	Response.json({
+		id,
+		state: 'completed',
+		result: { ...samplePair, moves: ['b1c3'], outcome, candidates: 4, leaders },
+	});
+it('labels the played reference and keeps shared leaders, ties and missing rows visible', async () => {
+	const profiles = [
+		input.profiles[0],
+		{ ...input.profiles[0], id: 'falcon-static-v2' as const, version: 'test2' },
+		{ ...input.profiles[0], id: 'falcon-static-v1' as const, version: 'test1' },
+	];
+	const choices = [[same, samplePair], [same], [{ ...samplePair, outcome: 'leader_preferred' }]];
+	const groups = profiles.map(({ id }, i) => ({ id, total: i === 0 ? 3 : 1, choices: choices[i] }));
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(completed(groups)));
+	render(DeepReview, { ...props, input: { ...input, profiles } });
+	await click();
+	expect(await screen.findByText('Played turn · e2e4')).toBeTruthy();
+	expect(screen.getAllByText('Same position')).toHaveLength(2);
+	expect(screen.getByText('Tied leaders shown · 2 of 3')).toBeTruthy();
+	for (const label of [
+		'KCP',
+		'Falcon test1',
+		'Falcon test2',
+		'Tested turn ahead',
+		'Static leader ahead',
+	])
+		expect(screen.getByText(label)).toBeTruthy();
+	expect(screen.getAllByText(/Sample 1 \+3.00 · Sample 2 \+2.50/)).toHaveLength(2);
+});
+it('shows a tested alternative even when there is no confident primary winner', async () => {
+	vi.stubGlobal(
+		'fetch',
+		vi
+			.fn()
+			.mockResolvedValue(
+				completed(
+					[{ id: 'standard-kcp', total: 1, choices: [{ ...samplePair, outcome: 'uncertain' }] }],
+					'direction_changed',
+				),
+			),
+	);
+	render(DeepReview, props);
+	await click();
+	expect(await screen.findByText('Tested alternative · b1c3')).toBeTruthy();
+	expect(screen.getByText('No clear advantage')).toBeTruthy();
+});
+it.each(
+	[
+		[{ id: 'falcon-static-v1', total: 1, choices: [same] }],
+		[{ id: 'standard-kcp', total: 1, choices: [same, samplePair] }],
+		[{ id: 'standard-kcp', total: 2, choices: [same, same] }],
+		[{ id: 'standard-kcp', total: 1, choices: [{ ...samplePair, interval: [2, 1] }] }],
+	].map((groups) => ({ groups })),
+)('rejects invalid or mismatched leader sets', async ({ groups }) => {
+	vi.stubGlobal('fetch', vi.fn().mockResolvedValue(completed(groups)));
+	render(DeepReview, props);
+	await click();
+	expect(await screen.findByText(/Could not confirm/)).toBeTruthy();
+});

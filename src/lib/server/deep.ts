@@ -16,7 +16,8 @@ export function socketRequest(path: string, payload: unknown): Promise<string> {
 		socket.setTimeout(3000, () => socket.destroy(new Error()));
 		socket.on('error', reject);
 		socket.on('data', (chunk: Buffer) => {
-			if (socket.bytesRead > 8192) socket.destroy(new Error());
+			// Up to three sets of tied leaders, each with a bounded path and paired estimates.
+			if (socket.bytesRead > 16 * 1024) socket.destroy(new Error());
 			else chunks.push(chunk);
 		});
 		socket.on('end', () => resolve(Buffer.concat(chunks).toString()));

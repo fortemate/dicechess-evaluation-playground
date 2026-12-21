@@ -33,6 +33,14 @@
 		uncertain: text('No clear advantage', 'Нет уверенного преимущества'),
 		below_threshold: text('The difference is small', 'Разница невелика'),
 	};
+	const comparisons = {
+		same: text('Same position', 'Та же позиция'),
+		target_preferred: text('Tested turn ahead', 'Проверяемый ход сильнее'),
+		leader_preferred: text('Static leader ahead', 'Лидер модели сильнее'),
+		direction_changed: conclusions.direction_changed,
+		uncertain: conclusions.uncertain,
+		below_threshold: conclusions.below_threshold,
+	};
 	let job = $state<DeepJob>();
 	let pending = $state(false);
 	let cancelling = $state(false);
@@ -113,6 +121,14 @@
 			}
 			if (!response.ok) throw new Error();
 			const update = deepJob.parse(await response.json());
+			if (update.state === 'completed' && update.result.leaders) {
+				const groups = update.result.leaders;
+				if (
+					groups.length !== input.profiles.length ||
+					input.profiles.some((m, i) => groups[i].id !== m.id)
+				)
+					throw new Error();
+			}
 			if (current !== revision) return;
 			if (disposed) {
 				if (method === 'POST') void request('DELETE', update.id);
@@ -201,6 +217,57 @@
 			<p>
 				{text('95% interval', 'Интервал 95%')} [{pp(result.interval[0])}, {pp(result.interval[1])}]
 			</p>
+			{#if result.leaders}
+				{@const played = result.outcome === 'played_preferred'}
+				{@const target = played ? input.playedMoves : result.moves}
+				<div class="leaders">
+					<b>{text('Against static leaders', 'Сравнение с лидерами моделей')}</b>
+					<p>
+						{played
+							? text('Played turn', 'Сыгранный ход')
+							: text('Tested alternative', 'Проверяемая альтернатива')} · {target.join(' → ')}
+					</p>
+					<p>
+						{text(
+							'Tested turn minus each leader on fresh samples, pp',
+							'Проверяемый ход минус каждый лидер на новых выборках, п.п.',
+						)}
+					</p>
+					{#each result.leaders as group, i (group.id)}
+						<div class="model">
+							<strong>
+								{group.id === 'standard-kcp' ? 'KCP' : 'Falcon ' + input.profiles[i].version}
+							</strong>
+							{#if group.total > group.choices.length}
+								<p>
+									{text('Tied leaders shown', 'Показано лидеров с равной оценкой')} · {group.choices
+										.length}
+									{text('of', 'из')}
+									{group.total}
+								</p>
+							{/if}
+							{#each group.choices as choice (choice.moves.join(' '))}
+								<div class="pair">
+									<span>{choice.moves.join(' → ')}</span>
+									<b>{comparisons[choice.outcome]}</b>
+									{#if choice.outcome !== 'same'}
+										<span>
+											{text('Sample 1', 'Выборка 1')}
+											{pp(choice.selection)} · {text('Sample 2', 'Выборка 2')}
+											{pp(choice.confirmation)}
+										</span>
+										<span>
+											{text('95% interval', 'Интервал 95%')} [{pp(choice.interval[0])}, {pp(
+												choice.interval[1],
+											)}]
+										</span>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					{/each}
+				</div>
+			{/if}
 		{:else if job?.state === 'cancelled'}{text('Review cancelled.', 'Проверка отменена.')}
 		{:else if job?.state === 'failed'}{text(
 				'Search failed. Try again.',
@@ -263,6 +330,21 @@
 	p,
 	[role='status']:not(:empty) {
 		margin: 0.4rem 0 0;
+	}
+	.leaders,
+	.model {
+		margin-top: 0.75rem;
+		padding-top: 0.6rem;
+		border-top: 1px solid #29605e;
+	}
+	.pair {
+		display: grid;
+		gap: 0.16rem;
+		margin-top: 0.45rem;
+		font-variant-numeric: tabular-nums;
+	}
+	.pair b {
+		color: #9ce8d7;
 	}
 	progress {
 		width: 100%;
