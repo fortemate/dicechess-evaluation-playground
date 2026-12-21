@@ -14,7 +14,7 @@
 		replay,
 	}: {
 		root: string;
-		review: Comparison & { deepTicket?: string };
+		review: Comparison & { deepTicket?: string | null; deepStamp?: string };
 		previous?: Comparison;
 		chosen: number;
 		busy: boolean;
@@ -43,18 +43,25 @@
 			return;
 		return previous.rows[0]?.scores.find((s) => s.id === model.id);
 	}
-	async function copy() {
+	function originalInput() {
 		const { fen, dice, ruleset, profiles, rows } = review;
-		const input = {
+		return {
 			fen,
 			dice,
 			ruleset,
 			profiles: profiles.map((p) => p.model),
 			playedMoves: rows[0]?.moves ?? [],
 		};
+	}
+	async function copy() {
+		const input = originalInput();
 		try {
 			await navigator.clipboard.writeText(
-				JSON.stringify({ input, result: { ...review, deepTicket: undefined } }, null, 2),
+				JSON.stringify(
+					{ input, result: { ...review, deepTicket: undefined, deepStamp: undefined } },
+					null,
+					2,
+				),
 			);
 			copied = 'Copied';
 		} catch {
@@ -74,8 +81,12 @@
 			points (pp)
 		</span>
 	</div>
-	{#if review.deepTicket}
-		<DeepReview ticket={review.deepTicket} />
+	{#if review.deepStamp}
+		<DeepReview
+			ticket={review.deepTicket ?? null}
+			stamp={review.deepStamp}
+			input={originalInput()}
+		/>
 	{/if}
 	{#each review.profiles as p (p.model.id)}
 		{#if p.status !== 'ok'}<p class="warning">
