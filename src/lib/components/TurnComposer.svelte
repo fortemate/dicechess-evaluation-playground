@@ -42,6 +42,7 @@
 	let promotions = $state<string[]>([]);
 	let review = $state<Comparison>();
 	let previous = $state<Comparison>();
+	const selectionKey = 'turn-analysis.models';
 	let models = $state<ModelPin[]>([]);
 	let selected = $state<string[]>([]);
 	let discovery = $state<'loading' | 'ready' | 'failed'>('loading');
@@ -54,12 +55,35 @@
 				signal: discoveryController.signal,
 			});
 			if (!response.ok) throw new Error();
-			models = await response.json();
-			selected = models.map((m) => m.id);
+			const available: ModelPin[] = await response.json();
+			models = available.sort(
+				(a, b) => Number(b.id === 'falcon-static-v2') - Number(a.id === 'falcon-static-v2'),
+			);
+			const ids = models.map((m) => m.id);
+			selected = ids;
+			try {
+				const saved = localStorage.getItem(selectionKey)?.split(',');
+				const restored = ids.filter((id) => saved?.includes(id));
+				if (restored.length) selected = restored;
+			} catch {
+				// Storage may be disabled in a private window.
+			}
 			discovery = 'ready';
 		} catch {
 			discovery = 'failed';
 		}
+	}
+	function rememberModels() {
+		// Svelte updates the checkbox binding after the change handler.
+		queueMicrotask(() => {
+			try {
+				if (selected.length) localStorage.setItem(selectionKey, selected.join(','));
+				else localStorage.removeItem(selectionKey);
+			} catch {
+				// Continue with the in-memory selection.
+			}
+		});
+		changeModels();
 	}
 	function changeModels() {
 		controller?.abort();
@@ -307,7 +331,7 @@
 									type="checkbox"
 									value={m.id}
 									bind:group={selected}
-									onchange={changeModels}
+									onchange={rememberModels}
 								/>{m.id === 'standard-kcp' ? 'KCP' : 'Falcon ' + m.version}
 							</label>
 						{/each}
@@ -319,7 +343,7 @@
 		{#if unable}<p role="alert">{unable}</p>
 		{:else if review}
 			{#key review}
-				<ComparisonPanel {review} {previous} {chosen} busy={busy || pending} {replay} />
+				<ComparisonPanel {root} {review} {previous} {chosen} busy={busy || pending} {replay} />
 			{/key}
 			{#if review.profiles.some((p) => p.status !== 'ok') && review.rows.length}
 				<button type="button" disabled={busy || pending} onclick={() => analyze(true)}>

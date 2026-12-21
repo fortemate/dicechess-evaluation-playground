@@ -112,9 +112,11 @@ Set `ENABLE_TURN_ANALYSIS=true` on the playground server to offer **Analyze a tu
 
 Start with one king of each color in the editor. Choose three dice, then play the complete turn on the board or enter space-separated UCI moves. Undo and reset work locally. The browser loads the public rules engine in a worker on entering this mode. It follows the original legal-turn tree and preserves imported counters for review. A four-field input assumes fresh counters. Static review declines positions close to a draw by the halfmove clock.
 
-The protected gateway loads pinned models from `GET /api/analysis/profiles` when the tab opens. This requires an upstream supporting `/api/v2/analysis/profiles` and `/api/v2/analysis/turn`. All configured models start selected. Discovery does not run inference.
+The protected gateway loads pinned models from `GET /api/analysis/profiles` when the tab opens. This requires an upstream supporting `/api/v2/analysis/profiles` and `/api/v2/analysis/turn`. All configured models start selected, with Falcon v2 first when available. The browser remembers selected profile IDs locally and reloads their current identities from discovery. Discovery does not run inference.
 
 **Analyze turn** makes one same-origin `POST /api/analysis/turn`. The server validates the path and ranks distinct outcomes for the original mover. Each column gives the rank, static score and gap to that model's leader in percentage points. The count under each turn covers all 216 possible opponent rolls. A forced pass has no rank. The gateway still accepts the original v1 request with a single string profile.
+
+The review distinguishes support for the played turn (ties included) from agreement on a leader. An incomplete comparison shows the models that responded. Exact wins take priority over static assessments. For a threatened outcome, **Show a possible capture** uses the local rules engine to find a roll and a legal reply. This example does not predict the next roll.
 
 Select a row to replay the turn. Expand the shortlist for additional alternatives. Retry an incomplete comparison to evaluate the original submission again. **Try again** hides the recommendations until a new turn is submitted. The previous attempt stays in memory for the same position and dice. Changing a model preserves the move and clears its review. **Copy JSON** includes the position, moves, model identities and results. Treat the export as private game data.
 
